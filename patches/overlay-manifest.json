@@ -1,0 +1,55 @@
+{
+  "format": "nix-overlayfs-sparse-prefix-v1",
+  "application": "BMW ISTA+",
+  "version": "4.59.40",
+  "patches": [
+    {
+      "kind": "native-clr-bridge",
+      "files": [
+        "drive_c/windows/system32/mscoree.dll",
+        "drive_c/windows/syswow64/mscoree.dll"
+      ]
+    },
+    {
+      "kind": "wpf-corefonts",
+      "files": [
+        "drive_c/windows/Fonts/*.ttf",
+        "system.reg"
+      ]
+    },
+    {
+      "kind": "local-named-pipe-security-mode-none",
+      "files": [
+        "IstaOperation.exe",
+        "IstaOperationController.dll",
+        "IstaServicesClient.dll",
+        "IstaServicesController.dll",
+        "IstaServicesHost.exe",
+        "RheingoldIDES.dll",
+        "RheingoldIDESService.exe"
+      ]
+    },
+    {
+      "kind": "opt-in-direct-enet-performance-profile",
+      "environment": "ISTA_DIRECT_ENET_PERFORMANCE_PROFILE=1",
+      "files": [
+        "RheingoldVehicleCommunication.dll",
+        "RheingoldxVM.dll"
+      ]
+    },
+    {
+      "kind": "remove-interaction-title-nul-padding",
+      "files": [
+        "RheingoldCoreFramework.dll"
+      ]
+    },
+    {
+      "kind": "disable-publisher-evidence",
+      "files": [
+        "ISTAGUI.exe.config",
+        "IstaServicesHost.exe.config",
+        "IstaOperation.exe.config"
+      ]
+    }
+  ]
+}

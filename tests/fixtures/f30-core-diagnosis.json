@@ -1,0 +1,47 @@
+{
+  "schema": "ista-simulated-vehicle-v1",
+  "name": "BMW F30 core diagnosis fixture",
+  "vin": "WBA3A5C5XDF352534",
+  "mac": "020000000001",
+  "tester_can_id": "0x6f1",
+  "ecus": {
+    "0x10": {
+      "name": "ZGW_01",
+      "response_can_id": "0x610",
+      "responses": {
+        "22f150": "62f1500f1310",
+        "22f190": "62f190{vin_hex}",
+        "223f07": "623f07000410401272",
+        "221010": "62101000",
+        "19020c": "5902ff"
+      }
+    },
+    "0x12": {
+      "name": "MEVD1724",
+      "response_can_id": "0x612",
+      "responses": {
+        "22f150": "62f1500f1810",
+        "22f190": "62f190{vin_hex}",
+        "19020c": "5902ff"
+      }
+    },
+    "0x40": {
+      "name": "FEM_20",
+      "response_can_id": "0x640",
+      "responses": {
+        "22f150": "62f1500f16b0",
+        "22f190": "62f190{vin_hex}",
+        "19020c": "5902ff"
+      }
+    },
+    "0x72": {
+      "name": "REM_20",
+      "response_can_id": "0x672",
+      "responses": {
+        "22f150": "62f1500f16c0",
+        "22f190": "62f190{vin_hex}",
+        "19020c": "5902ff"
+      }
+    }
+  }
+}
