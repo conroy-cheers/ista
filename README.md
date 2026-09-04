@@ -47,6 +47,14 @@ installer. It is about 182 GiB and does not need to be rebuilt when Wine
 compatibility work changes. `bmw-ista-dotnet48-runtime` contains the separately
 installed 32-bit and 64-bit Microsoft CLR/WPF runtime.
 
+The runtime and installation inputs are deliberately separate. The current
+`nix-overlayfs` input supplies Wine and wrapper improvements, while the frozen
+`nix-overlayfs-build` input preserves the validated installer derivations. An
+ISTA-owned Wine patch also retains the CLR's fallback for cross-apartment
+`IEnterActivityWithNoLock` callbacks: Wine 11.10 implemented that callback
+before its WMI interfaces had the proxy/stub support required by .NET
+Framework's `System.Management` helper.
+
 `bmw-ista-performance-layer` runs after every compatibility assembly patch. It
 disables asynchronous CLR optimizer queues and creates 64-bit native images for
 the four WPF framework assemblies used at startup: `WindowsBase`, `System.Xaml`,

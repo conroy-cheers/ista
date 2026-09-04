@@ -37,9 +37,27 @@
         config.allowUnfreePredicate = pkgs.config.allowUnfreePredicate;
       };
       buildPackageSet = buildPkgs.nix-overlayfs;
-      ista = pkgs.callPackage ./package.nix {
+      # Wine 11.10 made cross-apartment IContextCallback calls functional, but
+      # Wine still lacks proxy/stub support for the WMI interfaces returned by
+      # .NET Framework's System.Management helper. Keep the compatibility
+      # fallback local to ISTA while retaining the rest of current Wine.
+      istaWine = pkgs.wineWow64Packages.unstableFull.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [
+          ./patches/wine-dotnet-context-callback-fallback.patch
+        ];
+      });
+      runtimeModules = packageSet.moduleScopes.makeNativeModules {
+        wine = istaWine;
+        windowsArch = "wow64";
+        id = "native-wow64-ista";
+      };
+      # Instantiate every derivation in the installed-prefix pipeline with the
+      # frozen package set. Runtime wrappers still use the current overlayfs
+      # library and modules passed below, but updating them cannot perturb the
+      # 182 GiB installation derivation through ambient pkgs dependencies.
+      ista = buildPkgs.callPackage ./package.nix {
         overlayfsLib = packageSet.lib;
-        modules = packageSet.moduleScopes.nativeModules;
+        modules = runtimeModules;
         buildOverlayfsLib = buildPackageSet.lib;
         buildModules = buildPackageSet.moduleScopes.nativeModules;
       };

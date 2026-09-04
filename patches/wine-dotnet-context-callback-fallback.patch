@@ -1,0 +1,30 @@
+From: Conroy Cheers <conroy@corncheese.org>
+Subject: [PATCH] combase: Preserve the CLR fallback for cross-apartment calls
+
+Wine does not yet provide proxy/stub implementations for WMI interfaces such
+as IWbemPath and IWbemServices. .NET Framework's System.Management helper
+returns those interfaces through a cross-apartment IContextCallback call using
+IID_IEnterActivityWithNoLock. Since Wine 11.10 implemented that call, the CLR
+receives an incomplete apartment proxy and fails with E_NOINTERFACE instead of
+using its established fallback path.
+
+Keep the newly implemented callback behavior for other callers and for calls
+within the same context. Returning E_NOTIMPL only for this cross-context CLR
+protocol restores the fallback used with earlier Wine versions.
+
+--- a/dlls/combase/combase.c
++++ b/dlls/combase/combase.c
+@@ -2615,6 +2615,13 @@ static HRESULT WINAPI thread_context_callback_ContextCallback(IContextCallback *
+     if (FAILED(hr))
+         return hr;
+
++    if (&context->IObjContext_iface != current_context &&
++        IsEqualIID(riid, &IID_IEnterActivityWithNoLock))
++    {
++        WARN("cross-context IEnterActivityWithNoLock callback is not supported\n");
++        return E_NOTIMPL;
++    }
++
+     if (!(apt = apartment_get_current_or_mta()))
+     {
+         ERR("apartment not initialised\n");
