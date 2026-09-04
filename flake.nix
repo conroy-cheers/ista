@@ -23,6 +23,7 @@
           pkg:
           builtins.elem (pkg.pname or (pkg.name or "")) [
             "bmw-ista-standalone-overlay"
+            "bmw-ista-torrent"
             "corefonts"
             "BMW_ISTA+4.59.40_Standalone.exe"
             "BMW_Group_ISTA.7z"
@@ -96,6 +97,8 @@
       packages.${system} = {
         default = ista;
         bmw-ista = ista;
+        bmw-ista-torrent = ista.torrentBundle;
+        bmw-ista-sources = ista.installerBundle;
         bmw-ista-dotnet48-runtime = ista.dotnet48Runtime;
         bmw-ista-installed = ista.rawInstalledPrefix;
         bmw-ista-wine-patches = ista.winePatches;

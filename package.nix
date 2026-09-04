@@ -1,7 +1,8 @@
 {
   lib,
   linkFarm,
-  requireFile,
+  runCommand,
+  fetchtorrent,
   callPackage,
   overlayfsLib,
   modules,
@@ -10,48 +11,100 @@
 }:
 let
   version = "4.59.40";
-
-  setup = requireFile {
-    name = "BMW_ISTA+4.59.40_Standalone.exe";
-    hash = "sha256-6eoNQgYbEFnp4G43m+3OhlfrFgObyWmpLF+RbVbYhOU=";
-    message = ''
-      Import BMW_ISTA+4.59.40_Standalone.exe from the private distribution with:
-        nix-store --add-fixed sha256 BMW_ISTA+4.59.40_Standalone.exe
-    '';
-  };
-
-  msiArchive = requireFile {
-    name = "BMW_Group_ISTA.7z";
-    hash = "sha256-BFyLqzKtw345gNnt0ygsSzsj4hto/p6vEaT28F99uho=";
-    message = ''
-      Import BMW_Group_ISTA.7z from the private distribution with:
-        nix-store --add-fixed sha256 BMW_Group_ISTA.7z
-    '';
-  };
-
-  payloadArchive = requireFile {
-    name = "BMW_Group_ISTA-FILES.7z";
-    hash = "sha256-tx8Vq+6Tee6XRvYPkOcd4ewzd/HZYVcpXZGAtUq8W1E=";
-    message = ''
-      Import BMW_Group_ISTA-FILES.7z from the private distribution with:
-        nix-store --add-fixed sha256 BMW_Group_ISTA-FILES.7z
-    '';
-  };
-
-  installerBundle = linkFarm "bmw-ista-${version}-installer" [
+  sourceFiles = [
     {
       name = "BMW_ISTA+4.59.40_Standalone.exe";
-      path = setup;
+      hash = "sha256-6eoNQgYbEFnp4G43m+3OhlfrFgObyWmpLF+RbVbYhOU=";
     }
     {
       name = "BMW_Group_ISTA.7z";
-      path = msiArchive;
+      hash = "sha256-BFyLqzKtw345gNnt0ygsSzsj4hto/p6vEaT28F99uho=";
     }
     {
       name = "BMW_Group_ISTA-FILES.7z";
-      path = payloadArchive;
+      hash = "sha256-tx8Vq+6Tee6XRvYPkOcd4ewzd/HZYVcpXZGAtUq8W1E=";
     }
   ];
+
+  torrentBundle =
+    (fetchtorrent {
+      name = "bmw-ista-${version}-torrent";
+      url = "magnet:?xt=urn:btih:CECCA551E52C2A00CE3BAE7BDEE0DDD2271B0216&tr=http%3A%2F%2Fbt.t-ru.org%2Fann%3Fmagnet&dn=BMW%20ISTA%2B%204.59.40%20Standalone%20%5B03.2026%5D";
+      hash = "sha256-zvGO7UN3Ptj4r5qMp1jYgWotM9qBc6ELFQ99YVlezLI=";
+      backend = "transmission";
+      flatten = true;
+      postFetch = ''
+        required_names=(
+          ${lib.concatMapStringsSep "\n" (source: lib.escapeShellArg source.name) sourceFiles}
+        )
+        validation_failed=0
+
+        for name in "''${required_names[@]}"; do
+          if [ ! -f "$out/$name" ]; then
+            echo "error: torrent did not contain required source: $name" >&2
+            validation_failed=1
+          fi
+        done
+
+          shopt -s dotglob nullglob
+          for path in "$out"/*; do
+            keep=0
+            for name in "''${required_names[@]}"; do
+              if [ "$path" = "$out/$name" ]; then
+                keep=1
+                break
+              fi
+            done
+            if [ "$keep" -eq 0 ]; then
+            rm -rf -- "$path"
+          fi
+        done
+
+        if [ "$(find "$out" -mindepth 1 -maxdepth 1 | wc -l)" -ne "''${#required_names[@]}" ]; then
+          echo "error: torrent pruning did not produce the expected source set" >&2
+          validation_failed=1
+        fi
+        if [ "$validation_failed" -ne 0 ]; then
+          touch "$out/.source-validation-failed"
+        fi
+      '';
+      meta = {
+        description = "Pruned private source bundle for BMW ISTA+ ${version}";
+        license = lib.licenses.unfreeRedistributable;
+        hydraPlatforms = [ ];
+      };
+    }).overrideAttrs
+      (_: {
+        pname = "bmw-ista-torrent";
+        inherit version;
+        allowSubstitutes = false;
+        preferLocalBuild = true;
+      });
+
+  # Re-materializing each member as its original flat fixed-output path keeps
+  # the installer farm, and therefore the 182 GiB installed prefix, identical
+  # to the previously validated package input.
+  mkTorrentFile =
+    source:
+    runCommand source.name
+      {
+        outputHash = source.hash;
+        outputHashAlgo = null;
+        outputHashMode = "flat";
+        allowSubstitutes = false;
+        preferLocalBuild = true;
+      }
+      ''
+        cp -- ${lib.escapeShellArg "${torrentBundle}/${source.name}"} "$out"
+      '';
+
+  sourceOutputs = builtins.map mkTorrentFile sourceFiles;
+  installerBundle = linkFarm "bmw-ista-${version}-installer" (
+    lib.zipListsWith (source: path: {
+      inherit (source) name;
+      inherit path;
+    }) sourceFiles sourceOutputs
+  );
 
   vcrun2013 = callPackage ./vcrun2013.nix {
     overlayfsLib = buildOverlayfsLib;
@@ -219,6 +272,8 @@ finalPackage.overrideAttrs (old: {
   passthru = (old.passthru or { }) // {
     inherit
       installerBundle
+      sourceOutputs
+      torrentBundle
       vcrun2013
       dotnet48Runtime
       performanceLayer
@@ -227,10 +282,6 @@ finalPackage.overrideAttrs (old: {
       ;
     rawInstalledPrefix = rawPackage.basePackage;
     inherit winePatches;
-    sourceFiles = [
-      "BMW_ISTA+4.59.40_Standalone.exe"
-      "BMW_Group_ISTA.7z"
-      "BMW_Group_ISTA-FILES.7z"
-    ];
+    sourceFiles = builtins.map (source: source.name) sourceFiles;
   };
 })

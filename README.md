@@ -13,20 +13,24 @@ Not included:
 The package is unfree and non-redistributable. Keep the source archives and
 resulting store paths out of public binary caches.
 
-## Import and build
+## Fetch and build
 
-Import the local release files into the Nix store after checking their pinned
-hashes:
+The default package fetches the release through its pinned BitTorrent magnet,
+checks the recursive output hash, and retains only the diagnostic installer and
+its two required archives. BitTorrent availability still depends on the swarm,
+and the complete roughly 39 GiB torrent must be transferred before the unused
+Russian database and bundled Windows dependencies can be discarded.
+
+Prefetch the pruned source or build ISTA directly:
 
 ```console
-./scripts/import-sources.sh
-```
-
-Then build locally:
-
-```console
+nix build --builders '' .#bmw-ista-torrent
 nix build --builders '' .#bmw-ista
 ```
+
+Each retained member is re-materialized using its pinned flat hash. This keeps
+the validated installer farm and raw package identity stable, so adopting the
+torrent source does not silently rebuild the 182 GiB installation.
 
 The large extraction boundary, native .NET runtime, and Wine-specific patch
 boundary are separately addressable:
