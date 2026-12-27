@@ -33,7 +33,7 @@ let
           "$out/drive_c/windows/system32/mscoree.dll"
         install -Dm444 extract/core/_003_mscoree_dll_x86 \
           "$out/drive_c/windows/syswow64/mscoree.dll"
-        install -Dm444 ${./patches/overlay-manifest.json} \
+        install -Dm444 ${../../patches/overlay-manifest.json} \
           "$out/overlay-manifest.json"
 
         # Native WPF asks DirectWrite for the actual Arial family while laying
@@ -121,37 +121,37 @@ let
         ${mono}/bin/mcs \
           -r:${mono}/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll \
           -out:patch-named-pipe-security.exe \
-          ${./tools/patch-named-pipe-security.cs}
+          ${../../tools/patch-named-pipe-security.cs}
 
         ${mono}/bin/mcs \
           -r:${mono}/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll \
           -out:patch-offline-vin-validation.exe \
-          ${./tools/patch-offline-vin-validation.cs}
+          ${../../tools/patch-offline-vin-validation.cs}
 
         ${mono}/bin/mcs \
           -r:${mono}/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll \
           -out:patch-diagnostic-only-defaults.exe \
-          ${./tools/patch-diagnostic-only-defaults.cs}
+          ${../../tools/patch-diagnostic-only-defaults.cs}
 
         ${mono}/bin/mcs \
           -r:${mono}/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll \
           -out:patch-offline-state-machine.exe \
-          ${./tools/patch-offline-state-machine.cs}
+          ${../../tools/patch-offline-state-machine.cs}
 
         ${mono}/bin/mcs \
           -r:${mono}/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll \
           -out:patch-direct-enet-performance.exe \
-          ${./tools/patch-direct-enet-performance.cs}
+          ${../../tools/patch-direct-enet-performance.cs}
 
         ${mono}/bin/mcs \
           -r:${mono}/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll \
           -out:patch-interaction-titles.exe \
-          ${./tools/patch-interaction-titles.cs}
+          ${../../tools/patch-interaction-titles.cs}
 
         ${mono}/bin/mcs \
           -r:${mono}/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll \
           -out:patch-resizable-window.exe \
-          ${./tools/patch-resizable-window.cs}
+          ${../../tools/patch-resizable-window.cs}
 
         for assembly in \
           IstaOperation.exe \

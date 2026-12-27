@@ -106,8 +106,8 @@ stdenv.mkDerivation {
   inherit version src;
 
   patches = [
-    ./patches/fex-cpufeatures-sysreg-fallback.patch
-    ./patches/fex-longjump-returns-twice.patch
+    ../../patches/fex-cpufeatures-sysreg-fallback.patch
+    ../../patches/fex-longjump-returns-twice.patch
   ];
 
   nativeBuildInputs = [

@@ -13,9 +13,6 @@
   util-linux,
   overlayfsLib,
   modules,
-  buildOverlayfsLib ? overlayfsLib,
-  buildModules ? modules,
-  sqlitedbs ? null,
 }:
 let
   version = "4.59.40";
@@ -90,8 +87,7 @@ let
       });
 
   # Re-materializing each member as its original flat fixed-output path keeps
-  # the installer farm, and therefore the 182 GiB installed prefix, identical
-  # to the previously validated package input.
+  # the source link farm and extraction derivation inputs stable.
   mkTorrentFile =
     source:
     runCommand source.name
@@ -114,17 +110,17 @@ let
     }) sourceFiles sourceOutputs
   );
 
-  vcrun2013 = callPackage ./vcrun2013.nix {
-    overlayfsLib = buildOverlayfsLib;
-    runtime = buildModules.runtime;
+  vcrun2013 = callPackage ../runtime/vcrun2013.nix {
+    inherit overlayfsLib;
+    runtime = modules.runtime;
   };
 
-  dotnet48Runtime = callPackage ./dotnet48-runtime.nix {
-    overlayfsLib = buildOverlayfsLib;
-    runtime = buildModules.runtime;
+  dotnet48Runtime = callPackage ../runtime/dotnet48-runtime.nix {
+    inherit overlayfsLib;
+    runtime = modules.runtime;
   };
 
-  extracted = callPackage ./extract-ista.nix {
+  extracted = callPackage ./extract.nix {
     inherit installerBundle version;
   };
 
@@ -148,9 +144,6 @@ let
     sqlitedbsRaw = extracted.sqlitedbs;
     streamdbOverride = streamdbTranscoded;
   };
-
-  sqlitedbsSource = if sqlitedbs != null then sqlitedbs else sqlitedbsDwarfs;
-  sqlitedbsFormat = sqlitedbsSource.passthru.format or "dir";
 
   rawPackage =
     runCommand "bmw-ista-standalone-${version}"
@@ -179,12 +172,12 @@ let
     inherit overlayfsLib;
     runtime = modules.runtime;
     dependencies = [
-      buildModules.win10
+      modules.win10
       dotnet48Runtime
       vcrun2013
-      buildModules.vcrun2022
-      buildModules.webview2
-      buildModules.fonts
+      modules.vcrun2022
+      modules.webview2
+      modules.fonts
       rawPackage
       winePatches
     ];
@@ -272,33 +265,17 @@ let
         # storage and compression can iterate independently of the Wine prefix.
         ista_sqlitedbs_target="$ista_root/SQLiteDBs"
         mkdir -p "$ista_sqlitedbs_target"
-        ${
-          if sqlitedbsFormat == "dwarfs" then
-            ''
-              ${dwarfs}/bin/dwarfs \
-                "${sqlitedbsSource}/sqlitedbs.dwarfs" \
-                "$ista_sqlitedbs_target" \
-                -o readonly \
-                -o cachesize=512M \
-                -o workers=4 \
-                -o cache_files \
-                -o cache_sparse \
-                -o tidy_strategy=time \
-                -o tidy_interval=5m \
-                -o tidy_max_age=10m
-            ''
-          else
-            ''
-              ista_sqlitedbs_upper="$appdir/.nix-overlayfs/sqlitedbs-upper"
-              ista_sqlitedbs_work="$appdir/.nix-overlayfs/sqlitedbs-work"
-              mkdir -p "$ista_sqlitedbs_upper"
-              rm -rf "$ista_sqlitedbs_work"
-              mkdir -p "$ista_sqlitedbs_work"
-              ${fuse-overlayfs}/bin/fuse-overlayfs \
-                -o "lowerdir=${sqlitedbsSource},upperdir=$ista_sqlitedbs_upper,workdir=$ista_sqlitedbs_work" \
-                "$ista_sqlitedbs_target"
-            ''
-        }
+        ${dwarfs}/bin/dwarfs \
+          "${sqlitedbsDwarfs}/sqlitedbs.dwarfs" \
+          "$ista_sqlitedbs_target" \
+          -o readonly \
+          -o cachesize=512M \
+          -o workers=4 \
+          -o cache_files \
+          -o cache_sparse \
+          -o tidy_strategy=time \
+          -o tidy_interval=5m \
+          -o tidy_max_age=10m
 
         # ISTA creates a UUID-named log tree for each operation. These paths are
         # deeper than nix-overlayfs's generic writable-directory skeleton, so
@@ -335,12 +312,12 @@ let
     runtimeEnvVars = { };
   };
   compatibilityDependencies = [
-    buildModules.win10
+    modules.win10
     dotnet48Runtime
     vcrun2013
-    buildModules.vcrun2022
-    buildModules.webview2
-    buildModules.fonts
+    modules.vcrun2022
+    modules.webview2
+    modules.fonts
   ];
 
   finalPackage = mkFinalPackage {
@@ -387,8 +364,7 @@ finalPackage.overrideAttrs (old: {
     sqlitedbsRaw = extracted.sqlitedbs;
     inherit streamdbTranscoded sqlitedbsDwarfs;
     appdataDwarfs = appSlim.appdata;
-    sqlitedbs = sqlitedbsSource;
-    rawInstalledPrefix = appSlim;
+    sqlitedbs = sqlitedbsDwarfs;
     inherit winePatches;
     sourceFiles = builtins.map (source: source.name) sourceFiles;
   };

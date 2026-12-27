@@ -85,33 +85,34 @@ runtime Wine layers:
 
 | Layer / derivation | Size (self / closure) | Role |
 | --- | ---: | --- |
-| `bmw-ista-installed` (`app-slim.nix`) | 656 MiB / 656 MiB | Core ISTA binaries and UI assets (with `PSdZ/` pruned) |
-| `bmw-ista-appdata-dwarfs` | 342 MiB / 342 MiB | Read-only DwarFS image for `Ecu`, `Testmodule`, `IDESModule` |
-| `bmw-ista-sqlitedbs-dwarfs` | 23.3 GiB / 23.3 GiB | Transcoded (`mozjpeg`/`libx264`) SQLiteDBs packed into DwarFS |
+| `bmw-ista.appSlim` (`nix/ista/app-slim.nix`) | 656 MiB / 656 MiB | Core ISTA binaries and UI assets (with `PSdZ/` pruned) |
+| `bmw-ista.appdataDwarfs` | 342 MiB / 342 MiB | Read-only DwarFS image for `Ecu`, `Testmodule`, `IDESModule` |
+| `bmw-ista.sqlitedbsDwarfs` | 23.3 GiB / 23.3 GiB | Transcoded (`mozjpeg`/`libx264`) SQLiteDBs packed into DwarFS |
 | `ista-wine` (Wine 12.0-rc3) | 1.0 GiB / 2.3 GiB | Stripped Wine runtime (`-O2 -g0`, `CROSSDEBUG=none`) |
-| `bmw-ista-wine-patches` | sparse overlay | Mono.Cecil IL patches, `mscoree.dll`, Arial fonts, registry keys |
-| `bmw-ista-performance-layer` | NGen overlay | 64-bit native images for startup WPF framework assemblies |
+| `bmw-ista.winePatches` | sparse overlay | Mono.Cecil IL patches, `mscoree.dll`, Arial fonts, registry keys |
+| `bmw-ista.performanceLayer` | NGen overlay | 64-bit native images for startup WPF framework assemblies |
 | **`bmw-ista` (default)** | **38.5 KiB / 31.8 GiB** | Final composed launcher and runtime closure |
 
 ### Build pipeline
 
-1. **Source fetch (`bmw-ista-torrent`)**: fetches the pinned BitTorrent magnet,
-   verifies the recursive output hash, and retains only the diagnostic
+1. **Source fetch (`bmw-ista.torrentBundle`)**: fetches the pinned BitTorrent
+   magnet, verifies the recursive output hash, and retains only the diagnostic
    installer and its two required archives.
-2. **Native extraction (`extract-ista.nix`)**: unpacks the Inno Setup payload
-   and `7z` archives natively on Linux, separating the application tree from
-   raw `SQLiteDBs`.
-3. **Media transcoding (`streamdb-transcoded.nix`)**: re-encodes oversized
-   PNG, GIF, and AVI blobs inside `streamdataprimitive_*.sqlite` using a custom
-   C/libpng/mozjpeg tool (`tools/png2mozjpeg.c`) and `ffmpeg` (`libx264`),
-   preserving database schemas and visual clarity while substantially reducing
-   image/video payload size.
-4. **DwarFS packing (`sqlitedbs-dwarfs.nix`, `app-slim.nix`)**: packs
-   `SQLiteDBs` and `Ecu`/`Testmodule`/`IDESModule` into read-only DwarFS images
-   mounted on demand at launch and unmounted on exit.
-5. **Compatibility overlay (`wine-patches.nix`)** and **NGen performance layer
-   (`performance-layer.nix`)**: layered independently so compatibility or
-   launcher updates do not rebuild the large extracted/compressed datasets.
+2. **Native extraction (`nix/ista/extract.nix`)**: unpacks the Inno Setup
+   payload and `7z` archives natively on Linux, separating the application tree
+   from raw `SQLiteDBs`.
+3. **Media transcoding (`nix/ista/streamdb-transcoded.nix`)**: re-encodes
+   oversized PNG, GIF, and AVI blobs inside `streamdataprimitive_*.sqlite`
+   using a custom C/libpng/mozjpeg tool (`tools/png2mozjpeg.c`) and `ffmpeg`
+   (`libx264`), preserving database schemas and visual clarity while
+   substantially reducing image/video payload size.
+4. **DwarFS packing (`nix/ista/sqlitedbs-dwarfs.nix`, `nix/ista/app-slim.nix`)**:
+   packs `SQLiteDBs` and `Ecu`/`Testmodule`/`IDESModule` into read-only DwarFS
+   images mounted on demand at launch and unmounted on exit.
+5. **Compatibility overlay (`nix/ista/wine-patches.nix`)** and **NGen
+   performance layer (`nix/ista/performance-layer.nix`)**: layered
+   independently so compatibility or launcher updates do not rebuild the large
+   extracted/compressed datasets.
 
 ---
 
@@ -119,8 +120,8 @@ runtime Wine layers:
 
 ### Managed assembly patches (`tools/patch-*.cs`)
 
-Deterministic `Mono.Cecil` patches are applied in `wine-patches.nix` without
-mutating the upstream extraction layer:
+Deterministic `Mono.Cecil` patches are applied in `nix/ista/wine-patches.nix`
+without mutating the upstream extraction layer:
 
 - **Named-pipe WCF security (`patch-named-pipe-security.cs`)**: disables
   unsupported Windows SSPI negotiation on private local named-pipe endpoints
@@ -162,18 +163,20 @@ mutating the upstream extraction layer:
   entries (required by WPF/DirectWrite), extracts Microsoft's native
   `mscoree.dll`, disables `generatePublisherEvidence` for offline startup
   speed, and precompiles (`NGen`) `WindowsBase`, `System.Xaml`,
-  `PresentationCore`, and `PresentationFramework` in `performance-layer.nix`.
+  `PresentationCore`, and `PresentationFramework` in
+  `nix/ista/performance-layer.nix`.
 
 ### Wine & ARM64 (`aarch64-linux`) notes
 
-Both architectures build **Wine 12.0-rc3** with `-O2 -g0` / `CROSSDEBUG=none`
-and carry `patches/wine-dotnet-context-callback-fallback.patch` (retaining the
-CLR cross-apartment fallback for WMI/`System.Management`).
+Both architectures build **Wine 12.0-rc3** (`nix/runtime/wine.nix`) with
+`-O2 -g0` / `CROSSDEBUG=none` and carry
+`patches/wine-dotnet-context-callback-fallback.patch` (retaining the CLR
+cross-apartment fallback for WMI/`System.Management`).
 
 On `aarch64-linux`:
 
 - Builds native **ARM64EC Wine** paired with **FEX-Emu WoA DLLs**
-  (`fex-wine-dlls.nix`) and minimal targeted fixes:
+  (`nix/runtime/fex-wine-dlls.nix`) and minimal targeted fixes:
   - `patches/wine-arm64x-basereloc-fix.patch`
   - `patches/wine-arm64ec-worklist-fallback.patch`
   - `patches/wine-arm64ec-rpcrt4-delayimport-fix.patch`
@@ -199,27 +202,22 @@ On `aarch64-linux`:
 | `.#test-ista-core-diagnostics` | Run the full 7-check automated UI + simulator regression suite |
 | `.#benchmark-performance` | Run the cold/warm NGen vs. unoptimized benchmark matrix |
 
-### Notable packages
+### Packages
 
-Individual build boundaries can be built or inspected independently:
+| Package | Description |
+| --- | --- |
+| `.#default` / `.#bmw-ista` | BMW ISTA+ 4.59.40 diagnostic launcher |
+| `.#bmw-ista-direct-enet` | Direct-ENET fast-path launcher |
+| `.#ista-wine` | Wine 12.0-rc3 runtime (`x86_64` WoW64 or `aarch64` ARM64EC + FEX) |
+| `.#bmw-standard-tools` | Extracted BMW Standard Tools (`nix/standard-tools.nix`) |
+| `.#bmw-standard-tools-ncsexper` | Extracted NCS Expert & NCS Dummy binaries |
+| `.#enet-vcan-simulator` / `.#enet-vcan-client` | ENET/HSFZ ↔ vCAN simulator and client |
+| `.#test-ista-core-diagnostics` / `.#benchmark-ista-performance` | Headless UI regression and benchmark runners |
 
-```console
-nix build .#bmw-ista-torrent
-nix build .#bmw-ista-extracted
-nix build .#bmw-ista-installed
-nix build .#bmw-ista-appdata-dwarfs
-nix build .#bmw-ista-streamdb-transcoded
-nix build .#bmw-ista-sqlitedbs-dwarfs
-nix build .#bmw-ista-dotnet48-runtime
-nix build .#bmw-ista-wine-patches
-nix build .#bmw-ista-performance-layer
-nix build .#ista-wine
-nix build .#bmw-ista
-```
-
-Experimental **BMW Standard Tools** extraction packages (`bmw-standard-tools-torrent`,
-`bmw-standard-tools-msi`, `bmw-standard-tools-extracted`,
-`bmw-standard-tools-ncsexper`) are also exposed via `standard-tools.nix`.
+Intermediate ISTA pipeline derivations remain addressable via `passthru` when
+debugging or iterating on a single stage (for example
+`nix build .#bmw-ista.sqlitedbsDwarfs`, `.#bmw-ista.winePatches`,
+`.#bmw-ista.extracted`, `.#bmw-ista.appSlim`).
 
 ---
 

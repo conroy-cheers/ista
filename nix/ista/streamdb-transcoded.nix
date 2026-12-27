@@ -36,7 +36,7 @@ stdenv.mkDerivation {
   buildPhase = ''
     runHook preBuild
     "$CC" -O3 -Wall -Wextra \
-      ${./tools/png2mozjpeg.c} \
+      ${../../tools/png2mozjpeg.c} \
       -I${libpng.dev}/include -L${libpng}/lib \
       -I${mozjpeg}/include -L${mozjpeg}/lib \
       -Wl,-rpath,${libpng}/lib:${mozjpeg}/lib \
