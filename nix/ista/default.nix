@@ -6,10 +6,12 @@
   callPackage,
   dwarfs,
   ffmpeg-headless,
+  gawk,
   libpng,
   mozjpeg,
   fuse-overlayfs,
   fuse3,
+  setserial,
   util-linux,
   overlayfsLib,
   modules,
@@ -164,6 +166,10 @@ let
     installedPrefix = rawPackage.basePackage;
   };
 
+  kdcanLayer = callPackage ./kdcan-layer.nix {
+    inherit rawPackage version winePatches;
+  };
+
   performanceLayer = callPackage ./performance-layer.nix {
     inherit version;
     # The final, lightweight post-install layer uses the local composer so the
@@ -187,19 +193,23 @@ let
     {
       baseLayer,
       executableName,
+      executablePath ? "${modules.runtime.programFilesPath}/BMW/ISPI/TRIC/ISTA/TesterGui/bin/Release/ISTAGUI.exe",
       overlayDependencies ? [ ],
       runtimeEnvVars ? { },
+      preLaunchCommands ? "",
+      entrypointWrapper ? (entrypoint: ''exec ${entrypoint} "$@"''),
     }:
     overlayfsLib.composeWindowsLayers {
       runtime = modules.runtime;
       packageName = "BMW/ISTA";
       inherit
         baseLayer
+        entrypointWrapper
         executableName
+        executablePath
         overlayDependencies
         runtimeEnvVars
         ;
-      executablePath = "${modules.runtime.programFilesPath}/BMW/ISPI/TRIC/ISTA/TesterGui/bin/Release/ISTAGUI.exe";
       workingDirectory = "drive_c/Program Files/BMW/ISPI/TRIC/ISTA/TesterGui/bin/Release";
       namespaceMode = "auto";
       stateMode = "persistent";
@@ -286,7 +296,8 @@ let
         chmod u+rwx \
           "$appdir/drive_c/ProgramData/BMW/ISPI/logs/TRIC/ISTA" \
           "$appdir/drive_c/ProgramData/BMW/ISPI/data/TRIC/ISTA/Transactions"
-      '';
+      ''
+      + preLaunchCommands;
       extraPostLaunchCommands = ''
         ista_root="$tempdir/overlay/drive_c/Program Files/BMW/ISPI/TRIC/ISTA"
         for ista_mnt in \
@@ -329,6 +340,39 @@ let
     executableName = "bmw-ista-direct-enet";
     runtimeEnvVars.ISTA_DIRECT_ENET_PERFORMANCE_PROFILE = "1";
   };
+  # `testLayers`/`executablePath` let the smoke test reuse this exact runtime.
+  mkKdcanPackage =
+    {
+      executableName,
+      testLayers ? [ ],
+      ...
+    }@args:
+    mkFinalPackage (
+      removeAttrs args [ "testLayers" ]
+      // {
+        baseLayer = performanceLayer;
+        overlayDependencies = [ kdcanLayer ] ++ testLayers;
+        # Wine links COM ports into dosdevices. That directory otherwise comes
+        # from the read-only store layer, and Wine then silently creates no
+        # ports. It must exist in the upper layer before the overlay is mounted.
+        entrypointWrapper = entrypoint: ''
+          mkdir -p "''${XDG_DATA_HOME:-$HOME/.local/share}/BMW/ISTA/dosdevices"
+          exec ${entrypoint} "$@"
+        '';
+        preLaunchCommands = ''
+
+          PATH="${
+            lib.makeBinPath [
+              gawk
+              setserial
+            ]
+          }:$PATH"
+          . ${../../scripts/configure-kdcan-port.sh}
+          configure_kdcan_port "$tempdir/overlay/system.reg"
+        '';
+      }
+    );
+  kdcanPackage = mkKdcanPackage { executableName = "bmw-ista-kdcan"; };
   unoptimizedDirectEnetPackage = mkFinalPackage {
     baseLayer = compatibilityLayer;
     overlayDependencies = compatibilityDependencies;
@@ -359,6 +403,9 @@ finalPackage.overrideAttrs (old: {
       dotnet48Runtime
       performanceLayer
       directEnetPackage
+      kdcanLayer
+      kdcanPackage
+      mkKdcanPackage
       unoptimizedDirectEnetPackage
       ;
     sqlitedbsRaw = extracted.sqlitedbs;

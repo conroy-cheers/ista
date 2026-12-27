@@ -56,6 +56,66 @@ let
     '';
   };
 
+  kdcanSmokePrefix =
+    pkgs.runCommand "kdcan-smoke-prefix"
+      {
+        pname = "kdcan-smoke-prefix";
+        version = "1";
+      }
+      ''
+        mkdir -p "$out/drive_c/kdcan-smoke"
+        ${pkgs.mono}/bin/mcs -platform:x64 -r:System.Xml.dll \
+          -out:"$out/drive_c/kdcan-smoke/kdcan-smoke.exe" ${../tests/kdcan-smoke.cs}
+      '';
+
+  kdcanSmoke = ista.passthru.mkKdcanPackage {
+    executableName = "kdcan-smoke";
+    executablePath = "drive_c/kdcan-smoke/kdcan-smoke.exe";
+    testLayers = [
+      (pkgs.runCommand "kdcan-smoke-layer"
+        {
+          passthru = {
+            basePackage = kdcanSmokePrefix;
+            overlayDependencies = [ ];
+            runtimeEnvVars = { };
+          };
+        }
+        ''
+          mkdir -p "$out"
+          ln -s ${kdcanSmokePrefix} "$out/basePackage"
+        ''
+      )
+    ];
+  };
+
+  ptyModemLines = pkgs.runCommandCC "pty-modem-lines" { } ''
+    mkdir -p "$out/lib"
+    $CC -Wall -Werror -O2 -shared -fPIC -o "$out/lib/pty-modem-lines.so" \
+      ${../tests/pty-modem-lines.c}
+  '';
+
+  kdcanSerialSimulator = pkgs.writeShellApplication {
+    name = "kdcan-serial-simulator";
+    runtimeInputs = [ pkgs.python3 ];
+    text = ''
+      exec python3 ${../tests/kdcan-serial-simulator.py} "$@"
+    '';
+  };
+
+  kdcanTest = pkgs.writeShellApplication {
+    name = "test-kdcan";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.gnugrep
+    ];
+    text = ''
+      export KDCAN_SMOKE=${kdcanSmoke}/bin/kdcan-smoke
+      export KDCAN_SIMULATOR=${kdcanSerialSimulator}/bin/kdcan-serial-simulator
+      export KDCAN_PTY_SHIM=${ptyModemLines}/lib/pty-modem-lines.so
+      exec bash ${../scripts/test-kdcan.sh} "$@"
+    '';
+  };
+
   enetVcanSimulatorCheck =
     pkgs.runCommand "enet-vcan-simulator-tests" { nativeBuildInputs = [ pkgs.python3 ]; }
       ''
@@ -72,5 +132,6 @@ in
     coreDiagnosticsTest
     performanceBenchmark
     enetVcanSimulatorCheck
+    kdcanTest
     ;
 }

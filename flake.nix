@@ -69,12 +69,14 @@
             default = ista;
             bmw-ista = ista;
             bmw-ista-direct-enet = ista.directEnetPackage;
+            bmw-ista-kdcan = ista.kdcanPackage;
             bmw-standard-tools = standardTools.extracted;
             bmw-standard-tools-ncsexper = standardTools.ncsexper;
             ista-wine = runtime.wine;
             enet-vcan-client = tests.enetVcanClient;
             enet-vcan-simulator = tests.enetVcanSimulator;
             test-ista-core-diagnostics = tests.coreDiagnosticsTest;
+            test-kdcan = tests.kdcanTest;
             benchmark-ista-performance = tests.performanceBenchmark;
           };
 
@@ -87,6 +89,10 @@
               type = "app";
               program = "${ista.directEnetPackage}/bin/bmw-ista-direct-enet";
             };
+            kdcan = {
+              type = "app";
+              program = "${ista.kdcanPackage}/bin/bmw-ista-kdcan";
+            };
             enet-vcan-client = {
               type = "app";
               program = "${tests.enetVcanClient}/bin/enet-vcan-client";
@@ -98,6 +104,10 @@
             test-ista-core-diagnostics = {
               type = "app";
               program = "${tests.coreDiagnosticsTest}/bin/test-ista-core-diagnostics";
+            };
+            test-kdcan = {
+              type = "app";
+              program = "${tests.kdcanTest}/bin/test-kdcan";
             };
             benchmark-performance = {
               type = "app";

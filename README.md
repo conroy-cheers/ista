@@ -74,6 +74,21 @@ The default launcher (`nix run .`) leaves ISTA's original ICOM and
 secure-DoIP/S29 paths intact. Do not use `.#direct-enet` on vehicles requiring
 secure DoIP.
 
+### K+DCAN USB cable (E-series)
+
+```console
+nix run .#kdcan
+```
+
+This launcher switches ISTA from BMW's EDIABAS, which no longer includes the
+`STD:OBD` driver, to the EdiabasLib bundled with the ISTA distribution, and maps
+its `COM3` to the first FTDI cable found. Set `ISTA_KDCAN_DEVICE` to choose
+another device. Plug the cable in before launching, make sure your user can
+access it (usually the `dialout` group), and leave ISTA's VCI interface type on
+`Ediabas default settings (ediabas.ini)`.
+
+`nix run .#test-kdcan` checks this path under Wine against a simulated cable.
+
 ---
 
 ## Architecture & storage footprint
@@ -197,6 +212,8 @@ On `aarch64-linux`:
 | --- | --- |
 | `.#default` | Launch BMW ISTA+ with persistent per-user state |
 | `.#direct-enet` | Launch ISTA+ with the direct-ENET fast-path profile |
+| `.#kdcan` | Launch ISTA+ for a K+DCAN USB cable (E-series) |
+| `.#test-kdcan` | Test the K+DCAN path under Wine against a simulated cable |
 | `.#enet-vcan-simulator` | Start the fixture-driven BMW ENET/HSFZ ↔ vCAN ISO-TP simulator |
 | `.#enet-vcan-client` | Smoke-test client exercising discovery, VIN, VCM, and DTC queries |
 | `.#test-ista-core-diagnostics` | Run the full 7-check automated UI + simulator regression suite |
@@ -208,6 +225,7 @@ On `aarch64-linux`:
 | --- | --- |
 | `.#default` / `.#bmw-ista` | BMW ISTA+ 4.59.40 diagnostic launcher |
 | `.#bmw-ista-direct-enet` | Direct-ENET fast-path launcher |
+| `.#bmw-ista-kdcan` | K+DCAN USB cable launcher |
 | `.#ista-wine` | Wine 12.0-rc3 runtime (`x86_64` WoW64 or `aarch64` ARM64EC + FEX) |
 | `.#bmw-standard-tools` | Extracted BMW Standard Tools (`nix/standard-tools.nix`) |
 | `.#bmw-standard-tools-ncsexper` | Extracted NCS Expert & NCS Dummy binaries |
