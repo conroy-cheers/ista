@@ -281,7 +281,7 @@ stdenvNoCC.mkDerivation {
 
   meta = {
     description = "Native Linux extraction of BMW ISTA+ ${version} application and SQLite databases";
-    license = lib.licenses.unfreeRedistributable;
+    license = lib.licenses.unfree;
     platforms = [
       "x86_64-linux"
       "aarch64-linux"

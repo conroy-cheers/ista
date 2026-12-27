@@ -87,7 +87,7 @@ stdenvNoCC.mkDerivation {
 
   meta = {
     description = "DwarFS-compressed SQLite databases for BMW ISTA+ ${version}";
-    license = lib.licenses.unfreeRedistributable;
+    license = lib.licenses.unfree;
     platforms = [
       "x86_64-linux"
       "aarch64-linux"

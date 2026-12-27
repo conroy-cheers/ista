@@ -55,7 +55,7 @@ let
       '';
       meta = {
         description = "Pruned private source bundle for BMW Standard Tools (BMW Advanced Tools ${version})";
-        license = lib.licenses.unfreeRedistributable;
+        license = lib.licenses.unfree;
         hydraPlatforms = [ ];
       };
     }).overrideAttrs
@@ -301,7 +301,7 @@ let
 
     meta = {
       description = "Native Linux extraction of BMW Standard Tools (BMW Advanced Tools ${version})";
-      license = lib.licenses.unfreeRedistributable;
+      license = lib.licenses.unfree;
       platforms = [
         "x86_64-linux"
         "aarch64-linux"
@@ -319,7 +319,7 @@ let
         preferLocalBuild = true;
         meta = {
           description = "Extracted NCS Expert and NCS Dummy binaries from BMW Standard Tools ${version}";
-          license = lib.licenses.unfreeRedistributable;
+          license = lib.licenses.unfree;
           platforms = [
             "x86_64-linux"
             "aarch64-linux"

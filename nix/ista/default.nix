@@ -75,7 +75,7 @@ let
       '';
       meta = {
         description = "Pruned private source bundle for BMW ISTA+ ${version}";
-        license = lib.licenses.unfreeRedistributable;
+        license = lib.licenses.unfree;
         hydraPlatforms = [ ];
       };
     }).overrideAttrs
@@ -341,7 +341,7 @@ finalPackage.overrideAttrs (old: {
   inherit version;
   meta = (old.meta or { }) // {
     description = "BMW ISTA+ standalone diagnostic utility packaged for Wine";
-    license = lib.licenses.unfreeRedistributable;
+    license = lib.licenses.unfree;
     platforms = [
       "x86_64-linux"
       "aarch64-linux"

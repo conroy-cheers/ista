@@ -308,6 +308,14 @@ or any other proprietary vendor.
   **never** upload fetched archives or built store paths to a public Nix binary
   cache.
 
+### License
+
+The original files in this repository are licensed under the
+[MIT License](LICENSE), except `patches/wine-*.patch`, which are licensed under
+`LGPL-2.1-or-later` to match upstream Wine (`patches/fex-*.patch` are `MIT` to
+match upstream FEX-Emu). Built Nix derivations containing BMW or Microsoft
+payloads are marked `lib.licenses.unfree` and are not redistributable.
+
 ### Trademarks & affiliation
 
 This project is an independent, unofficial packaging effort and is **not**
