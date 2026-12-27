@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import signal
 import socket
@@ -176,6 +177,63 @@ class EventLog:
                     stream.write(line + "\n")
 
 
+CAN_FRAME_STRUCT = struct.Struct("<IB3x8s")
+CAN_FILTER_STRUCT = struct.Struct("<II")
+
+
+def _can_raw_send_isotp(
+    sender: socket.socket,
+    receiver: socket.socket,
+    tx_id: int,
+    rx_id: int,
+    payload: bytes,
+) -> bytes:
+    """Transmit one ISO 15765-2 message over CAN_RAW frames on vcan."""
+    if len(payload) > 4095:
+        raise ValueError(f"ISO-TP payload too large: {len(payload)}")
+
+    def send_frame(sock: socket.socket, can_id: int, data: bytes) -> None:
+        padded = data.ljust(8, b"\x00")
+        sock.send(CAN_FRAME_STRUCT.pack(can_id, len(data), padded))
+
+    def recv_frame(sock: socket.socket, expected_id: int) -> bytes:
+        while True:
+            raw = sock.recv(CAN_FRAME_STRUCT.size)
+            can_id, dlc, data = CAN_FRAME_STRUCT.unpack(raw)
+            if (can_id & 0x1FFFFFFF) == expected_id:
+                return data[:dlc]
+
+    if len(payload) <= 7:
+        send_frame(sender, tx_id, bytes([len(payload)]) + payload)
+        frame = recv_frame(receiver, tx_id)
+        length = frame[0] & 0x0F
+        return frame[1 : 1 + length]
+
+    total = len(payload)
+    send_frame(
+        sender,
+        tx_id,
+        bytes([0x10 | ((total >> 8) & 0x0F), total & 0xFF]) + payload[:6],
+    )
+    first = recv_frame(receiver, tx_id)
+    expected_len = ((first[0] & 0x0F) << 8) | first[1]
+    buf = bytearray(first[2:8])
+    send_frame(receiver, rx_id, bytes([0x30, 0x00, 0x00]))
+    _fc = recv_frame(sender, rx_id)
+
+    offset = 6
+    seq = 1
+    while offset < total:
+        chunk = payload[offset : offset + 7]
+        send_frame(sender, tx_id, bytes([0x20 | (seq & 0x0F)]) + chunk)
+        cf = recv_frame(receiver, tx_id)
+        buf.extend(cf[1 : 1 + min(7, expected_len - len(buf))])
+        offset += len(chunk)
+        seq = (seq + 1) & 0x0F
+
+    return bytes(buf[:expected_len])
+
+
 class VirtualVehicle:
     def __init__(self, interface: str, fixture: VehicleFixture, log: EventLog) -> None:
         self.interface = interface
@@ -183,13 +241,79 @@ class VirtualVehicle:
         self.log = log
         self.unsupported_requests = 0
 
+    def _transact_can_raw(self, target: int, response_can_id: int, request: bytes) -> bytes:
+        tester_can_id = self.fixture.tester_can_id
+        gateway = socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
+        ecu = socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
+        try:
+            gateway.settimeout(2)
+            ecu.settimeout(2)
+            gateway.setsockopt(
+                socket.SOL_CAN_RAW,
+                socket.CAN_RAW_FILTER,
+                CAN_FILTER_STRUCT.pack(response_can_id, socket.CAN_SFF_MASK),
+            )
+            ecu.setsockopt(
+                socket.SOL_CAN_RAW,
+                socket.CAN_RAW_FILTER,
+                CAN_FILTER_STRUCT.pack(tester_can_id, socket.CAN_SFF_MASK),
+            )
+            gateway.bind((self.interface,))
+            ecu.bind((self.interface,))
+
+            self.log.emit(
+                "can-tx",
+                arbitration_id=f"0x{tester_can_id:03x}",
+                target=f"0x{target:02x}",
+                payload=request.hex(),
+            )
+            ecu_request = _can_raw_send_isotp(
+                gateway, ecu, tester_can_id, response_can_id, request
+            )
+            response, ecu_name, supported = self.fixture.respond(target, ecu_request)
+            self.log.emit(
+                "ecu-rx",
+                arbitration_id=f"0x{tester_can_id:03x}",
+                target=f"0x{target:02x}",
+                ecu=ecu_name,
+                payload=ecu_request.hex(),
+            )
+            if not supported:
+                self.unsupported_requests += 1
+                self.log.emit(
+                    "unsupported-request",
+                    target=f"0x{target:02x}",
+                    ecu=ecu_name,
+                    payload=ecu_request.hex(),
+                    response=response.hex(),
+                )
+            gateway_response = _can_raw_send_isotp(
+                ecu, gateway, response_can_id, tester_can_id, response
+            )
+            self.log.emit(
+                "can-rx",
+                arbitration_id=f"0x{response_can_id:03x}",
+                source=f"0x{target:02x}",
+                ecu=ecu_name,
+                payload=gateway_response.hex(),
+            )
+            return gateway_response
+        finally:
+            gateway.close()
+            ecu.close()
+
     def transact(self, target: int, request: bytes) -> bytes:
         ecu_definition = self.fixture.ecus.get(target)
         response_can_id = (
             ecu_definition.response_can_id if ecu_definition is not None else 0x600 + target
         )
-        gateway = socket.socket(socket.PF_CAN, socket.SOCK_DGRAM, socket.CAN_ISOTP)
-        ecu = socket.socket(socket.PF_CAN, socket.SOCK_DGRAM, socket.CAN_ISOTP)
+        try:
+            gateway = socket.socket(socket.PF_CAN, socket.SOCK_DGRAM, socket.CAN_ISOTP)
+            ecu = socket.socket(socket.PF_CAN, socket.SOCK_DGRAM, socket.CAN_ISOTP)
+        except OSError as error:
+            if error.errno == errno.EPROTONOSUPPORT:
+                return self._transact_can_raw(target, response_can_id, request)
+            raise
         try:
             gateway.settimeout(2)
             ecu.settimeout(2)

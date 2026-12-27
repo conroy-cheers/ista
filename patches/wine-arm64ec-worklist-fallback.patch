@@ -1,0 +1,17 @@
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -122,6 +122,14 @@ static NTSTATUS create_cross_process_work_list( CHPEV2_PROCESS_INFO *info )
+     if (status) return status;
+     status = NtMapViewOfSection( section, GetCurrentProcess(), (void **)&list, 0, 0, NULL,
+                                  &map_size, ViewShare, MEM_TOP_DOWN, PAGE_READWRITE );
++    if (status)
++    {
++        map_size = 0x4000;
++        list = NULL;
++        WARN( "top-down work-list map failed %#lx, retrying without MEM_TOP_DOWN\n", status );
++        status = NtMapViewOfSection( section, GetCurrentProcess(), (void **)&list, 0, 0, NULL,
++                                     &map_size, ViewShare, 0, PAGE_READWRITE );
++    }
+     if (status)
+     {
+         NtClose( section );

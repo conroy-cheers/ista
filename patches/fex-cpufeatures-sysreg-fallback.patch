@@ -1,0 +1,84 @@
+--- a/Source/Windows/Common/CPUFeatures.cpp
++++ b/Source/Windows/Common/CPUFeatures.cpp
+@@ -80,6 +80,17 @@ namespace FEX::Windows {
+     return Result;                                   \
+   }
+ GetSysReg(DCZID_EL0, DCZID_EL0);
++GetSysReg(CTR_EL0, CTR_EL0);
++GetSysReg(MIDR_EL1, S3_0_C0_C0_0);
++GetSysReg(ID_AA64PFR0_EL1, S3_0_C0_C4_0);
++GetSysReg(ID_AA64PFR1_EL1, S3_0_C0_C4_1);
++GetSysReg(ID_AA64ZFR0_EL1, S3_0_C0_C4_4);
++GetSysReg(ID_AA64ISAR0_EL1, S3_0_C0_C6_0);
++GetSysReg(ID_AA64ISAR1_EL1, S3_0_C0_C6_1);
++GetSysReg(ID_AA64ISAR2_EL1, S3_0_C0_C6_2);
++GetSysReg(ID_AA64MMFR0_EL1, S3_0_C0_C7_0);
++GetSysReg(ID_AA64MMFR1_EL1, S3_0_C0_C7_1);
++GetSysReg(ID_AA64MMFR2_EL1, S3_0_C0_C7_2);
+ 
+ class CPUFeaturesFromRegistry final : public FEX::CPUFeatures {
+ public:
+@@ -98,26 +109,46 @@ public:
+   }
+ };
+ 
++class CPUFeaturesFromSysRegs final : public FEX::CPUFeatures {
++public:
++  CPUFeaturesFromSysRegs() {
++    ISAR0.SetReg(Get_ID_AA64ISAR0_EL1());
++    PFR0.SetReg(Get_ID_AA64PFR0_EL1());
++    PFR1.SetReg(Get_ID_AA64PFR1_EL1());
++    ISAR1.SetReg(Get_ID_AA64ISAR1_EL1());
++    MMFR0.SetReg(Get_ID_AA64MMFR0_EL1());
++    MMFR2.SetReg(Get_ID_AA64MMFR2_EL1());
++    ZFR0.SetReg(Get_ID_AA64ZFR0_EL1());
++    MMFR1.SetReg(Get_ID_AA64MMFR1_EL1());
++    ISAR2.SetReg(Get_ID_AA64ISAR2_EL1());
++    DCZID.SetReg(Get_DCZID_EL0());
++    FillFeatureFlags();
++  }
++};
++
+ FEXCore::HostFeatures
+ CPUFeatures::FetchHostFeatures(bool IsWine, FEXCore::HostFeatures::HostTypeEnum HostType, uint32_t ProcessPID, bool (*CheckWineAPFLGCPSR)()) {
+   HKEY Key = OpenProcessorKey(0);
+-  if (!Key) {
+-    ERROR_AND_DIE_FMT("Couldn't detect CPU features");
+-  }
+-
+-  CPUFeaturesFromRegistry Features(Key);
+-
+-  uint64_t CTR = ReadRegU64(Key, "CP 5801");
+-  uint64_t MIDR = ReadRegU64(Key, "CP 4000");
+-
+   FEXCore::HostFeatures HostFeatures = {};
+ 
+-  for (uint32_t Idx = 0; Key; Key = OpenProcessorKey(++Idx)) {
+-    // Truncate to 32-bits, top 32-bits are all reserved in MIDR
+-    HostFeatures.CPUMIDRs.push_back(static_cast<uint32_t>(ReadRegU64(Key, "CP 4000")));
+-    RegCloseKey(Key);
++  if (Key) {
++    CPUFeaturesFromRegistry Features(Key);
++    uint64_t CTR = ReadRegU64(Key, "CP 5801");
++    uint64_t MIDR = ReadRegU64(Key, "CP 4000");
++
++    for (uint32_t Idx = 0; Key; Key = OpenProcessorKey(++Idx)) {
++      // Truncate to 32-bits, top 32-bits are all reserved in MIDR
++      HostFeatures.CPUMIDRs.push_back(static_cast<uint32_t>(ReadRegU64(Key, "CP 4000")));
++      RegCloseKey(Key);
++    }
++
++    FEX::FetchHostFeatures(Features, HostFeatures, IsWine, CTR, MIDR);
++  } else {
++    CPUFeaturesFromSysRegs Features;
++    uint64_t CTR = Get_CTR_EL0();
++    uint64_t MIDR = Get_MIDR_EL1();
++    HostFeatures.CPUMIDRs.push_back(static_cast<uint32_t>(MIDR));
++    FEX::FetchHostFeatures(Features, HostFeatures, IsWine, CTR, MIDR);
+   }
+ 
+-  FEX::FetchHostFeatures(Features, HostFeatures, IsWine, CTR, MIDR);
+-
+   // Force-disable SVE until wine/windows gain support for SVE context save/restore
+   HostFeatures.ProcessFeatures.SupportsSVE128 = false;
+   HostFeatures.ProcessFeatures.SupportsSVE256 = false;

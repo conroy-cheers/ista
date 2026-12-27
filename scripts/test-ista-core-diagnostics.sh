@@ -110,6 +110,7 @@ done
 
 touch "$launch_marker"
 launch_started_ms="$(milliseconds_now)"
+env -u WAYLAND_DISPLAY \
 DISPLAY="$display" \
 XDG_DATA_HOME="$state_home" \
 XDG_CACHE_HOME="$cache_home" \
@@ -154,8 +155,19 @@ click_ista() {
 
 capture() {
   local name="$1"
+  local X="" Y="" WIDTH="" HEIGHT=""
   DISPLAY="$display" import -window root "$artifact_root/$name.png"
-  tesseract "$artifact_root/$name.png" "$artifact_root/$name" 2>/dev/null
+  if [ -n "${ista_window:-}" ] \
+    && eval "$(DISPLAY="$display" xdotool getwindowgeometry --shell "$ista_window" 2>/dev/null)" \
+    && [ -n "$WIDTH" ] && [ -n "$HEIGHT" ]; then
+    magick "$artifact_root/$name.png" \
+      -crop "${WIDTH}x${HEIGHT}+${X}+${Y}" +repage -resize 200% \
+      "$artifact_root/$name-ocr.png"
+    tesseract "$artifact_root/$name-ocr.png" "$artifact_root/$name" --psm 6 2>/dev/null
+    rm -f "$artifact_root/$name-ocr.png"
+  else
+    tesseract "$artifact_root/$name.png" "$artifact_root/$name" 2>/dev/null
+  fi
 }
 
 wait_for_ocr() {
@@ -224,7 +236,15 @@ sleep 2
 click_ista 232 243
 wait_for_ocr read-out-vehicle-data 'Vehicle Data' 30
 click_ista 789 784
-sleep 10
+discovery_deadline=$((SECONDS + 60))
+while [ "$SECONDS" -lt "$discovery_deadline" ]; do
+  if jq -e 'select(.event == "discovery-tx" and .vin == "WBA3A5C5XDF352534")' \
+    "$simulator_log" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 2
+done
+sleep 3
 capture connection-manager
 jq -e 'select(.event == "discovery-tx" and .vin == "WBA3A5C5XDF352534")' \
   "$simulator_log" >/dev/null
@@ -274,7 +294,10 @@ while [ "$SECONDS" -lt "$topology_deadline" ]; do
   capture control-unit-tree
   healthy_topology_pixels="$(magick "$artifact_root/control-unit-tree.png" -format %c histogram:info:- \
     | awk '/#33CC00/{gsub(":", "", $1); print $1}')"
-  [ "${healthy_topology_pixels:-0}" -gt 500 ] && break
+  if [ "${healthy_topology_pixels:-0}" -gt 500 ] \
+    && rg -qi 'Control unit' "$artifact_root/control-unit-tree.txt"; then
+    break
+  fi
   sleep 2
 done
 [ "${healthy_topology_pixels:-0}" -gt 500 ]
@@ -296,7 +319,30 @@ click_ista 752 438
 sleep 2
 document_started_ms="$(milliseconds_now)"
 click_ista 937 786
-wait_for_ocr diagnostic-document 'Danger of injury' 90
+sleep 2
+document_deadline=$((SECONDS + 90))
+while [ "$SECONDS" -lt "$document_deadline" ]; do
+  capture diagnostic-document
+  # OCR only the embedded WebView2 viewport (below the teal WPF header bar
+  # and above the bottom Close button) so the WPF title cannot satisfy the check.
+  doc_X="" doc_Y="" doc_WIDTH="" doc_HEIGHT=""
+  if eval "$(DISPLAY="$display" xdotool getwindowgeometry --shell "$ista_window" 2>/dev/null | sed 's/^/doc_/')" \
+    && [ -n "$doc_WIDTH" ] && [ -n "$doc_HEIGHT" ]; then
+    magick "$artifact_root/diagnostic-document.png" \
+      -crop "$((doc_WIDTH - 20))x$((doc_HEIGHT - 240))+$((doc_X + 10))+$((doc_Y + 170))" +repage -resize 200% \
+      "$artifact_root/diagnostic-document-body-ocr.png"
+    tesseract "$artifact_root/diagnostic-document-body-ocr.png" \
+      "$artifact_root/diagnostic-document-body" --psm 6 2>/dev/null
+    rm -f "$artifact_root/diagnostic-document-body-ocr.png"
+    if rg -qi 'Danger of injury' "$artifact_root/diagnostic-document-body.txt" \
+      && ! rg -qi 'Collapse all' "$artifact_root/diagnostic-document.txt"; then
+      break
+    fi
+  fi
+  sleep 4
+done
+rg -qi 'Danger of injury' "$artifact_root/diagnostic-document-body.txt" \
+  && ! rg -qi 'Collapse all' "$artifact_root/diagnostic-document.txt"
 document_render_ms="$(elapsed_since "$document_started_ms")"
 
 # Return to Vehicle information and start the actual vehicle-test workflow.

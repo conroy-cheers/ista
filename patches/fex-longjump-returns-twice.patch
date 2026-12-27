@@ -1,0 +1,15 @@
+Mark FEXCore::UncheckedLongJump::SetJump as returns_twice so LLVM does not
+reuse stack slots or registers holding pre-SetJump locals (such as
+PrevNumAllocations in Arm64JITCore::EmitJITCode) across LongJump retries.
+
+--- a/FEXCore/include/FEXCore/Utils/LongJump.h
++++ b/FEXCore/include/FEXCore/Utils/LongJump.h
+@@ -33,7 +33,7 @@
+ };
+ #endif
+ 
+-[[nodiscard]] FEX_DEFAULT_VISIBILITY uint64_t SetJump(JumpBuf& Buffer);
++[[nodiscard, gnu::returns_twice]] FEX_DEFAULT_VISIBILITY uint64_t SetJump(JumpBuf& Buffer);
+ [[noreturn]] FEX_DEFAULT_VISIBILITY void LongJump(const JumpBuf& Buffer, uint64_t Value);
+ FEX_DEFAULT_VISIBILITY void ManuallyLoadJumpBuf(const JumpBuf& Buffer, uint64_t Value, uint64_t* GPRs, __uint128_t* FPRs, uint64_t* PC);
+ } // namespace FEXCore::UncheckedLongJump

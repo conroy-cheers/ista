@@ -17,7 +17,7 @@ protocol restores the fallback used with earlier Wine versions.
 @@ -2615,6 +2615,13 @@ static HRESULT WINAPI thread_context_callback_ContextCallback(IContextCallback *
      if (FAILED(hr))
          return hr;
-
+ 
 +    if (&context->IObjContext_iface != current_context &&
 +        IsEqualIID(riid, &IID_IEnterActivityWithNoLock))
 +    {

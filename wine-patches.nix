@@ -102,11 +102,17 @@ let
         # inherits ISTA's Windows 10 profile under Wine. Keep only the browser
         # subprocess on the older application profile; ISTA itself remains on
         # the normal package profile.
+        # Also disable WPF D3D9 hardware acceleration so WPF partial-present
+        # dirty rects do not black out the chrome surrounding embedded WebView2
+        # child windows on Vulkan/XWayland compositors.
         cat > "$out/user.reg" <<'EOF'
         WINE REGISTRY Version 2
         ;; All keys relative to REGISTRY\User\S-1-5-21-0-0-0-1000
 
         #arch=win64
+
+        [Software\\Microsoft\\Avalon.Graphics]
+        "DisableHWAcceleration"=dword:00000001
 
         [Software\\Wine\\AppDefaults\\msedgewebview2.exe]
         "Version"="win8"
@@ -141,6 +147,11 @@ let
           -r:${mono}/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll \
           -out:patch-interaction-titles.exe \
           ${./tools/patch-interaction-titles.cs}
+
+        ${mono}/bin/mcs \
+          -r:${mono}/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll \
+          -out:patch-resizable-window.exe \
+          ${./tools/patch-resizable-window.cs}
 
         for assembly in \
           IstaOperation.exe \
@@ -189,6 +200,12 @@ let
         ${mono}/bin/mono patch-interaction-titles.exe \
           "$ista_bin/RheingoldCoreFramework.dll" "$core_framework_destination"
         chmod 0444 "$core_framework_destination"
+
+        istagui_destination="$out/drive_c/Program Files/BMW/ISPI/TRIC/ISTA/TesterGui/bin/Release/ISTAGUI.exe"
+        mkdir -p "$(dirname "$istagui_destination")"
+        ${mono}/bin/mono patch-resizable-window.exe \
+          "$ista_bin/ISTAGUI.exe" "$istagui_destination"
+        chmod 0444 "$istagui_destination"
 
         # Authenticode publisher evidence is unnecessary for this immutable,
         # offline package and adds avoidable CLR startup work.

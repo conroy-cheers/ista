@@ -1,0 +1,57 @@
+From: Conroy Cheers <conroy@corncheese.org>
+Subject: [PATCH] sechost, advapi32, secur32: Import rpcrt4 directly instead of delay-importing
+
+On ARM64EC, rpcrt4!NdrClientCall2 is a variadic function. When rpcrt4 is a
+regular import, ntdll resolves the IAT to rpcrt4's ARM64X fast-forwarder,
+which is in rpcrt4's RedirectionMap and jumps directly to ARM64EC
+#NdrClientCall2 without running a variadic exit thunk.
+
+When rpcrt4 is delay-imported, the first call (such as sechost!OpenSCManagerW
+-> svcctl_OpenSCManagerW) jumps through $iexit_thunk$cdecl$i8$varargs into x64
+__tailMerge_rpcrt4 and then into #NdrClientCall2. That variadic ARM64EC -> x64
+-> ARM64EC transition passes the ARM64EC varargs (x4, x5) pair on the stack
+instead of unpacking the variadic arguments, causing NdrContextHandleUnmarshall
+to dereference x5 (0x10) as the output SC_HANDLE pointer and segfault on every
+64-bit OpenSCManagerW call (including .NET 4.0 mscorsvw.exe and
+ServiceModelReg.exe).
+
+Import rpcrt4 directly in sechost, advapi32, and secur32 (matching Wine 11.3)
+to avoid delay-loading variadic NdrClientCall2 on ARM64EC.
+
+--- a/dlls/sechost/Makefile.in
++++ b/dlls/sechost/Makefile.in
+@@ -1,7 +1,6 @@
+ MODULE    = sechost.dll
+ IMPORTLIB = sechost
+-IMPORTS   = kernelbase
+-DELAYIMPORTS = rpcrt4
++IMPORTS   = kernelbase rpcrt4
+ 
+ SOURCES = \
+ 	plugplay.idl \
+--- a/dlls/advapi32/Makefile.in
++++ b/dlls/advapi32/Makefile.in
+@@ -1,8 +1,8 @@
+ EXTRADEFS = -D_ADVAPI32_
+ MODULE    = advapi32.dll
+ IMPORTLIB = advapi32
+-IMPORTS   = kernelbase sechost msvcrt
+-DELAYIMPORTS = cryptsp rpcrt4 user32 userenv
++IMPORTS   = kernelbase sechost msvcrt rpcrt4
++DELAYIMPORTS = cryptsp user32 userenv
+ 
+ VER_PRODUCTVERSION = 10,0,10240,16384
+ 
+--- a/dlls/secur32/Makefile.in
++++ b/dlls/secur32/Makefile.in
+@@ -1,8 +1,8 @@
+ MODULE    = secur32.dll
+ IMPORTLIB = secur32
+ UNIXLIB   = secur32.so
+-IMPORTS   = advapi32
+-DELAYIMPORTS = crypt32 ncrypt rpcrt4
++IMPORTS   = advapi32 rpcrt4
++DELAYIMPORTS = crypt32 ncrypt
+ UNIX_CFLAGS  = $(GNUTLS_CFLAGS)
+ 
+ SOURCES = \

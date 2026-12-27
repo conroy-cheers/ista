@@ -23,6 +23,7 @@ overlayfsLib.mkWindowsPackage {
     ''
       export COMPLUS_NGenUseService=0
       export COMPLUS_NGENUseService=0
+      export COMPlus_NGENServiceRestrictWorkersPrivileges=0
 
       # dotnet48 leaves both architecture queues populated and registers both
       # optimizer services for automatic startup. This must be changed in the

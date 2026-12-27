@@ -4,10 +4,18 @@
   runCommand,
   fetchtorrent,
   callPackage,
+  dwarfs,
+  ffmpeg-headless,
+  libpng,
+  mozjpeg,
+  fuse-overlayfs,
+  fuse3,
+  util-linux,
   overlayfsLib,
   modules,
   buildOverlayfsLib ? overlayfsLib,
   buildModules ? modules,
+  sqlitedbs ? null,
 }:
 let
   version = "4.59.40";
@@ -116,52 +124,47 @@ let
     runtime = buildModules.runtime;
   };
 
-  rawPackage = buildOverlayfsLib.mkWindowsPackage {
-    inherit (buildModules) runtime;
-    pname = "bmw-ista-standalone";
-    inherit version;
-    src = installerBundle;
-    packageName = "BMW/ISTA";
-
-    executableName = "bmw-ista";
-    executablePath = "${modules.runtime.programFilesPath}/BMW/ISPI/TRIC/ISTA/TesterGui/bin/Release/ISTAGUI.exe";
-    workingDirectory = "drive_c/Program Files/BMW/ISPI/TRIC/ISTA/TesterGui/bin/Release";
-
-    overlayDependencies = [
-      buildModules.win10
-      buildModules.dotnet-framework-4-8
-      vcrun2013
-      buildModules.vcrun2022
-      buildModules.webview2
-    ];
-
-    buildNamespaceMode = "auto";
-    namespaceMode = "auto";
-    stateMode = "persistent";
-    wineserverWaitTimeout = 300;
-
-    unshareInstall =
-      { session, ... }:
-      ''
-        installer=${lib.escapeShellArg "${installerBundle}/BMW_ISTA+4.59.40_Standalone.exe"}
-        status=0
-
-        "${session.commands.wine}" "$installer" \
-          /aespassword netmanbmw \
-          /exenoui /qn /norestart || status=$?
-
-        # Windows ERROR_SUCCESS_REBOOT_REQUIRED is reported as 194 by Unix shells.
-        if [ "$status" -ne 0 ] && [ "$status" -ne 194 ]; then
-          exit "$status"
-        fi
-
-        # The bundled Edge updater intentionally remains resident after setup.
-        ${session.commands.wineserver} -k || true
-        ${session.commands.wineserver} --wait || true
-
-        test -f "$WINEPREFIX/drive_c/Program Files/BMW/ISPI/TRIC/ISTA/TesterGui/bin/Release/ISTAGUI.exe"
-      '';
+  extracted = callPackage ./extract-ista.nix {
+    inherit installerBundle version;
   };
+
+  appSlim = callPackage ./app-slim.nix {
+    inherit dwarfs version;
+    extractedApp = extracted;
+  };
+
+  streamdbTranscoded = callPackage ./streamdb-transcoded.nix {
+    inherit
+      ffmpeg-headless
+      libpng
+      mozjpeg
+      version
+      ;
+    sqlitedbsRaw = extracted.sqlitedbs;
+  };
+
+  sqlitedbsDwarfs = callPackage ./sqlitedbs-dwarfs.nix {
+    inherit dwarfs version;
+    sqlitedbsRaw = extracted.sqlitedbs;
+    streamdbOverride = streamdbTranscoded;
+  };
+
+  sqlitedbsSource = if sqlitedbs != null then sqlitedbs else sqlitedbsDwarfs;
+  sqlitedbsFormat = sqlitedbsSource.passthru.format or "dir";
+
+  rawPackage =
+    runCommand "bmw-ista-standalone-${version}"
+      {
+        passthru = {
+          basePackage = appSlim;
+          overlayDependencies = [ ];
+          runtimeEnvVars = { };
+        };
+      }
+      ''
+        mkdir -p "$out"
+        ln -s ${appSlim} "$out/basePackage"
+      '';
 
   winePatches = callPackage ./wine-patches.nix {
     inherit version;
@@ -211,12 +214,91 @@ let
         # Chromium's native occlusion heuristics do not understand Wine's
         # embedded child/top-level relationship and can stop presenting ISTA's
         # WebView2 document surface after focus changes.
-        ista_webview2_args="--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --disable-features=CalculateNativeWinOcclusion,UseEcoQoSForBackgroundProcess"
+        # Use ANGLE's direct Vulkan backend rather than D3D11-over-WineD3D:
+        # Wine's d3d11 CheckFormatSupport requires both 4x and 8x MSAA before
+        # exposing MULTISAMPLE_RENDERTARGET, which fails on GPUs capped at 4x
+        # MSAA (e.g. Apple Silicon) and makes ANGLE report GL_MAX_SAMPLES=0,
+        # crashing Skia (skia_output_surface_impl.cc). Direct ANGLE Vulkan
+        # bypasses WineD3D D3D11 entirely and gives hardware ES 3.2 rendering.
+        ista_webview2_args="--use-gl=angle --use-angle=vulkan --disable-direct-composition --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --disable-features=CalculateNativeWinOcclusion,UseEcoQoSForBackgroundProcess"
         if [ -n "''${WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:-}" ]; then
           export WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="$ista_webview2_args $WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
         else
           export WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="$ista_webview2_args"
         fi
+
+        # Ensure existing persistent user.reg prefixes also get WPF software
+        # rendering so upgrading does not require wiping ~/.local/share/BMW/ISTA.
+        if [ -f "$tempdir/overlay/user.reg" ] \
+          && ! grep -q '^"DisableHWAcceleration"=dword:00000001' "$tempdir/overlay/user.reg"; then
+          printf '\n[Software\\\\Microsoft\\\\Avalon.Graphics]\n"DisableHWAcceleration"=dword:00000001\n' \
+            >> "$tempdir/overlay/user.reg"
+        fi
+
+        # Mount read-only diagnostic trees (Ecu, Testmodule, IDESModule) from
+        # DwarFS outside the Wine prefix layer.
+        ista_root="$tempdir/overlay/drive_c/Program Files/BMW/ISPI/TRIC/ISTA"
+        ista_appdata_mnt="$tempdir/appdata"
+        mkdir -p "$ista_appdata_mnt"
+        ${dwarfs}/bin/dwarfs \
+          "${appSlim.appdata}/appdata.dwarfs" \
+          "$ista_appdata_mnt" \
+          -o readonly \
+          -o cachesize=128M \
+          -o workers=2 \
+          -o cache_files \
+          -o cache_sparse \
+          -o tidy_strategy=time \
+          -o tidy_interval=5m \
+          -o tidy_max_age=10m
+
+        for ista_sub in Ecu Testmodule IDESModule; do
+          mkdir -p "$ista_root/$ista_sub"
+          if [ "''${NIX_OVERLAYFS_DIRECT_MODE:-0}" = 1 ]; then
+            ista_sub_upper="$appdir/.nix-overlayfs/appdata-$ista_sub-upper"
+            ista_sub_work="$appdir/.nix-overlayfs/appdata-$ista_sub-work"
+            mkdir -p "$ista_sub_upper"
+            rm -rf "$ista_sub_work"
+            mkdir -p "$ista_sub_work"
+            ${fuse-overlayfs}/bin/fuse-overlayfs \
+              -o "lowerdir=$ista_appdata_mnt/$ista_sub,upperdir=$ista_sub_upper,workdir=$ista_sub_work" \
+              "$ista_root/$ista_sub"
+          else
+            ${util-linux}/bin/mount --bind "$ista_appdata_mnt/$ista_sub" "$ista_root/$ista_sub"
+          fi
+        done
+
+        # Mount the SQLite databases outside the Wine prefix layer so DB
+        # storage and compression can iterate independently of the Wine prefix.
+        ista_sqlitedbs_target="$ista_root/SQLiteDBs"
+        mkdir -p "$ista_sqlitedbs_target"
+        ${
+          if sqlitedbsFormat == "dwarfs" then
+            ''
+              ${dwarfs}/bin/dwarfs \
+                "${sqlitedbsSource}/sqlitedbs.dwarfs" \
+                "$ista_sqlitedbs_target" \
+                -o readonly \
+                -o cachesize=512M \
+                -o workers=4 \
+                -o cache_files \
+                -o cache_sparse \
+                -o tidy_strategy=time \
+                -o tidy_interval=5m \
+                -o tidy_max_age=10m
+            ''
+          else
+            ''
+              ista_sqlitedbs_upper="$appdir/.nix-overlayfs/sqlitedbs-upper"
+              ista_sqlitedbs_work="$appdir/.nix-overlayfs/sqlitedbs-work"
+              mkdir -p "$ista_sqlitedbs_upper"
+              rm -rf "$ista_sqlitedbs_work"
+              mkdir -p "$ista_sqlitedbs_work"
+              ${fuse-overlayfs}/bin/fuse-overlayfs \
+                -o "lowerdir=${sqlitedbsSource},upperdir=$ista_sqlitedbs_upper,workdir=$ista_sqlitedbs_work" \
+                "$ista_sqlitedbs_target"
+            ''
+        }
 
         # ISTA creates a UUID-named log tree for each operation. These paths are
         # deeper than nix-overlayfs's generic writable-directory skeleton, so
@@ -227,6 +309,23 @@ let
         chmod u+rwx \
           "$appdir/drive_c/ProgramData/BMW/ISPI/logs/TRIC/ISTA" \
           "$appdir/drive_c/ProgramData/BMW/ISPI/data/TRIC/ISTA/Transactions"
+      '';
+      extraPostLaunchCommands = ''
+        ista_root="$tempdir/overlay/drive_c/Program Files/BMW/ISPI/TRIC/ISTA"
+        for ista_mnt in \
+          "$ista_root/SQLiteDBs" \
+          "$ista_root/Ecu" \
+          "$ista_root/Testmodule" \
+          "$ista_root/IDESModule" \
+          "$tempdir/appdata"
+        do
+          if [ -d "$ista_mnt" ]; then
+            ${fuse3}/bin/fusermount3 -u "$ista_mnt" 2>/dev/null \
+              || ${fuse3}/bin/fusermount3 -uz "$ista_mnt" 2>/dev/null \
+              || ${util-linux}/bin/umount -l "$ista_mnt" 2>/dev/null \
+              || true
+          fi
+        done
       '';
     };
 
@@ -266,11 +365,16 @@ finalPackage.overrideAttrs (old: {
   meta = (old.meta or { }) // {
     description = "BMW ISTA+ standalone diagnostic utility packaged for Wine";
     license = lib.licenses.unfreeRedistributable;
-    platforms = [ "x86_64-linux" ];
+    platforms = [
+      "x86_64-linux"
+      "aarch64-linux"
+    ];
     mainProgram = "bmw-ista";
   };
   passthru = (old.passthru or { }) // {
     inherit
+      appSlim
+      extracted
       installerBundle
       sourceOutputs
       torrentBundle
@@ -280,7 +384,11 @@ finalPackage.overrideAttrs (old: {
       directEnetPackage
       unoptimizedDirectEnetPackage
       ;
-    rawInstalledPrefix = rawPackage.basePackage;
+    sqlitedbsRaw = extracted.sqlitedbs;
+    inherit streamdbTranscoded sqlitedbsDwarfs;
+    appdataDwarfs = appSlim.appdata;
+    sqlitedbs = sqlitedbsSource;
+    rawInstalledPrefix = appSlim;
     inherit winePatches;
     sourceFiles = builtins.map (source: source.name) sourceFiles;
   };
