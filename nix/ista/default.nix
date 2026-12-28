@@ -8,6 +8,7 @@
   ffmpeg-headless,
   libpng,
   mozjpeg,
+  x264,
   fuse-overlayfs,
   fuse3,
   util-linux,
@@ -30,6 +31,27 @@ let
       hash = "sha256-tx8Vq+6Tee6XRvYPkOcd4ewzd/HZYVcpXZGAtUq8W1E=";
     }
   ];
+
+  # The large data is the same on every architecture, so pin it by content:
+  # x86_64 and aarch64 then share one store path, and a copy built on either
+  # serves both. Nix would keep using an old output after its recipe changed,
+  # so the name carries a hash of the recipe files: any edit to them requires
+  # a rebuild and a fresh outputHash.
+  pinOutput =
+    { hash, recipe }:
+    drv:
+    drv.overrideAttrs (old: {
+      name = "${old.pname}-${version}-${
+        lib.substring 0 8 (
+          builtins.hashString "sha256" (
+            lib.concatMapStrings (source: source.hash) sourceFiles
+            + lib.concatMapStrings builtins.readFile recipe
+          )
+        )
+      }";
+      outputHash = hash;
+      outputHashMode = "recursive";
+    });
 
   torrentBundle =
     (fetchtorrent {
@@ -124,10 +146,37 @@ let
     inherit installerBundle version;
   };
 
-  appSlim = callPackage ./app-slim.nix {
-    inherit dwarfs version;
-    extractedApp = extracted;
-  };
+  appSlim =
+    pinOutput
+      {
+        hash = "sha256-k/9cC9Zt1TPTq9kQswnFc0ItNep1BF1AojKnAe8O/mw=";
+        recipe = [
+          ./extract.nix
+          ./app-slim.nix
+        ];
+      }
+      (
+        callPackage ./app-slim.nix {
+          inherit version;
+          extractedApp = extracted;
+        }
+      );
+
+  appdataDwarfs =
+    pinOutput
+      {
+        hash = "sha256-B/PF77FFoN9wSLFORFcImr/uJdyioxpuIAM1ypd8Qt8=";
+        recipe = [
+          ./extract.nix
+          ./appdata-dwarfs.nix
+        ];
+      }
+      (
+        callPackage ./appdata-dwarfs.nix {
+          inherit dwarfs version;
+          extractedApp = extracted;
+        }
+      );
 
   streamdbTranscoded = callPackage ./streamdb-transcoded.nix {
     inherit
@@ -135,15 +184,40 @@ let
       libpng
       mozjpeg
       version
+      x264
       ;
     sqlitedbsRaw = extracted.sqlitedbs;
   };
 
-  sqlitedbsDwarfs = callPackage ./sqlitedbs-dwarfs.nix {
-    inherit dwarfs version;
+  lookupdbsPlain = callPackage ./lookupdbs-plain.nix {
+    inherit appSlim version;
     sqlitedbsRaw = extracted.sqlitedbs;
-    streamdbOverride = streamdbTranscoded;
   };
+
+  sqlitedbsDwarfs =
+    pinOutput
+      {
+        hash = "sha256-48JgUPsW4IicWBoNRsLWjzKAOGdGABtENmvGmY5xN4g=";
+        recipe = [
+          ./extract.nix
+          ./streamdb-transcoded.nix
+          ../../tools/png2mozjpeg.c
+          ./lookupdbs-plain.nix
+          ../../tools/decrypt-sds-rc4.py
+          ../../tools/diagdoc-indexes.sql
+          ./sqlitedbs-dwarfs.nix
+        ];
+      }
+      (
+        callPackage ./sqlitedbs-dwarfs.nix {
+          inherit dwarfs version;
+          sqlitedbsRaw = extracted.sqlitedbs;
+          overrides = [
+            streamdbTranscoded
+            lookupdbsPlain
+          ];
+        }
+      );
 
   rawPackage =
     runCommand "bmw-ista-standalone-${version}"
@@ -234,7 +308,7 @@ let
         ista_appdata_mnt="$tempdir/appdata"
         mkdir -p "$ista_appdata_mnt"
         ${dwarfs}/bin/dwarfs \
-          "${appSlim.appdata}/appdata.dwarfs" \
+          "${appdataDwarfs}/appdata.dwarfs" \
           "$ista_appdata_mnt" \
           -o readonly \
           -o cachesize=128M \
@@ -362,8 +436,8 @@ finalPackage.overrideAttrs (old: {
       unoptimizedDirectEnetPackage
       ;
     sqlitedbsRaw = extracted.sqlitedbs;
-    inherit streamdbTranscoded sqlitedbsDwarfs;
-    appdataDwarfs = appSlim.appdata;
+    inherit streamdbTranscoded lookupdbsPlain sqlitedbsDwarfs;
+    inherit appdataDwarfs;
     sqlitedbs = sqlitedbsDwarfs;
     inherit winePatches;
     sourceFiles = builtins.map (source: source.name) sourceFiles;

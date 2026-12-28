@@ -93,6 +93,8 @@ let
 
         [Software\\BMWGroup\\ISPI\\Rheingold]
         "BMW.Rheingold.CoreFramework.Start.EarlyZgwRepair"="False"
+        "BMW.Rheingold.DatabaseProvider.SQLiteConnector.IsConWoyDatabaseEncrypted"="False"
+        "BMW.Rheingold.DatabaseProvider.SQLiteConnector.IsDatabaseEncrypted"="False"
         "BMW.Rheingold.Diagnostics.VehicleIdent.VehicleVINValidation.Enabled"="False"
         "BMW.Rheingold.OnlineMode"="False"
         "BMW.Rheingold.Programming.PsdzService.EarlyStart"="False"
@@ -145,6 +147,16 @@ let
 
         ${mono}/bin/mcs \
           -r:${mono}/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll \
+          -out:patch-hsfz-protocol.exe \
+          ${../../tools/patch-hsfz-protocol.cs}
+
+        ${mono}/bin/mcs \
+          -r:${mono}/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll \
+          -out:patch-vin-range-query.exe \
+          ${../../tools/patch-vin-range-query.cs}
+
+        ${mono}/bin/mcs \
+          -r:${mono}/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll \
           -out:patch-interaction-titles.exe \
           ${../../tools/patch-interaction-titles.cs}
 
@@ -194,6 +206,21 @@ let
             "$ista_bin/$assembly" "$destination"
           chmod 0444 "$destination"
         done
+
+        # Cecil resolves references next to its input, so stage this second
+        # patch beside the original assemblies.
+        vehicle_communication="$out/drive_c/Program Files/BMW/ISPI/TRIC/ISTA/TesterGui/bin/Release/RheingoldVehicleCommunication.dll"
+        mkdir hsfz-patch
+        ln -s "$ista_bin"/*.dll hsfz-patch/
+        mv -f "$vehicle_communication" hsfz-patch/RheingoldVehicleCommunication.dll
+        ${mono}/bin/mono patch-hsfz-protocol.exe \
+          hsfz-patch/RheingoldVehicleCommunication.dll "$vehicle_communication"
+        chmod 0444 "$vehicle_communication"
+
+        data_connector_destination="$out/drive_c/Program Files/BMW/ISPI/TRIC/ISTA/TesterGui/bin/Release/RheingoldConWoyDataConnector.dll"
+        ${mono}/bin/mono patch-vin-range-query.exe \
+          "$ista_bin/RheingoldConWoyDataConnector.dll" "$data_connector_destination"
+        chmod 0444 "$data_connector_destination"
 
         core_framework_destination="$out/drive_c/Program Files/BMW/ISPI/TRIC/ISTA/TesterGui/bin/Release/RheingoldCoreFramework.dll"
         mkdir -p "$(dirname "$core_framework_destination")"

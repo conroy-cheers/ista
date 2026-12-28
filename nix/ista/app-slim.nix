@@ -1,35 +1,24 @@
 {
   lib,
   stdenvNoCC,
-  dwarfs,
   extractedApp,
   version,
-  blockSizeBits ? 20,
-  zstdLevel ? 15,
 }:
 stdenvNoCC.mkDerivation {
   pname = "bmw-ista-app-slim";
   inherit version;
-
-  outputs = [
-    "out"
-    "appdata"
-  ];
 
   dontUnpack = true;
   dontConfigure = true;
   dontBuild = true;
   dontFixup = true;
 
-  allowSubstitutes = false;
   preferLocalBuild = true;
-
-  nativeBuildInputs = [ dwarfs ];
 
   installPhase = ''
     runHook preInstall
 
-    mkdir -p "$out" "$appdata" stage-appdata
+    mkdir -p "$out"
 
     ista_rel="drive_c/Program Files/BMW/ISPI/TRIC/ISTA"
     src_ista="${extractedApp}/$ista_rel"
@@ -43,7 +32,7 @@ stdenvNoCC.mkDerivation {
     # Copy Program Files/BMW/ISPI/TRIC (including ISTAProtocolViewer, Tools, etc.),
     # handling ISTA/ subdirectories selectively:
     # - Prune PSdZ/ (8.8 GiB programming-only data; leave empty stub dir)
-    # - Pack Ecu/ (1.7 GiB), Testmodule/ (1.5 GiB), IDESModule/ (478 MiB) into DwarFS
+    # - Leave Ecu/, Testmodule/, IDESModule/ to the DwarFS image (appdata-dwarfs.nix)
     # - Keep TesterGui/, Ediabas/, Help/, KMMdaten/, wkhtmltopdf/, etc. unpacked
     mkdir -p "$out/drive_c/Program Files/BMW/ISPI/TRIC"
     for entry in ${lib.escapeShellArg "${extractedApp}/drive_c/Program Files/BMW/ISPI/TRIC"}/*; do
@@ -63,9 +52,8 @@ stdenvNoCC.mkDerivation {
           mkdir -p "$out/$ista_rel/PSdZ/data/psdzdata"
           ;;
         Ecu|Testmodule|IDESModule)
-          # Pack large read-only diagnostic trees into DwarFS; keep empty mountpoint.
+          # Large read-only trees are mounted from DwarFS; keep empty mountpoints.
           mkdir -p "$out/$ista_rel/$base"
-          cp -a --reflink=auto "$entry" "stage-appdata/$base"
           ;;
         *)
           cp -a --reflink=auto "$entry" "$out/$ista_rel/$base"
@@ -76,30 +64,11 @@ stdenvNoCC.mkDerivation {
     # Ensure SQLiteDBs mountpoint exists.
     mkdir -p "$out/$ista_rel/SQLiteDBs"
 
-    mkdwarfs \
-      -i "$PWD/stage-appdata" \
-      -o "$appdata/appdata.dwarfs" \
-      -f \
-      -S ${toString blockSizeBits} \
-      -L 2G \
-      -N "''${NIX_BUILD_CORES:-4}" \
-      --order=path \
-      -C zstd:level=${toString zstdLevel} \
-      --set-owner=0 \
-      --set-group=0 \
-      --set-time=0 \
-      --no-create-timestamp \
-      --no-history \
-      --no-progress \
-      --log-level=info
-
-    dwarfsck "$appdata/appdata.dwarfs"
-
     runHook postInstall
   '';
 
   meta = {
-    description = "Slim diagnostic-only BMW ISTA+ ${version} prefix (PSdZ pruned, Ecu/Testmodule/IDESModule in DwarFS)";
+    description = "Slim diagnostic-only BMW ISTA+ ${version} prefix (PSdZ pruned, Ecu/Testmodule/IDESModule packed separately)";
     license = lib.licenses.unfree;
     platforms = [
       "x86_64-linux"

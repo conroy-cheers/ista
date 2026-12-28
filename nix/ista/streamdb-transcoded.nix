@@ -3,6 +3,7 @@
   stdenv,
   libpng,
   mozjpeg,
+  x264,
   ffmpeg-headless,
   python3,
   sqlitedbsRaw,
@@ -12,6 +13,29 @@
   videoCrf ? 28,
   minMp4Bytes ? 102400,
 }:
+let
+  # This output feeds a fixed-output image, so it must be byte-identical on
+  # every architecture. aarch64 compilers fuse multiply-adds by default, and
+  # x264 builds itself with -ffast-math; both let the compiler change
+  # floating-point rounding, and with it encoder decisions.
+  strictMath = [
+    "-fno-fast-math"
+    "-ffp-contract=off"
+  ];
+  withStrictMath =
+    drv:
+    drv.overrideAttrs (old: {
+      env = (old.env or { }) // {
+        NIX_CFLAGS_COMPILE = toString ([ (old.env.NIX_CFLAGS_COMPILE or "") ] ++ strictMath);
+      };
+    });
+  # mozjpeg's SSE and NEON code rounds a few blocks differently. Its C code does
+  # not, and costs little here: trellis quantisation has no SIMD version.
+  mozjpegReproducible = (withStrictMath mozjpeg).overrideAttrs (old: {
+    cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DWITH_SIMD=OFF" ];
+  });
+  ffmpegReproducible = ffmpeg-headless.override { x264 = withStrictMath x264; };
+in
 stdenv.mkDerivation {
   pname = "bmw-ista-streamdb-transcoded";
   inherit version;
@@ -24,22 +48,22 @@ stdenv.mkDerivation {
   preferLocalBuild = true;
 
   nativeBuildInputs = [
-    ffmpeg-headless
+    ffmpegReproducible
     python3
   ];
 
   buildInputs = [
     libpng
-    mozjpeg
+    mozjpegReproducible
   ];
 
   buildPhase = ''
     runHook preBuild
-    "$CC" -O3 -Wall -Wextra \
+    "$CC" -O3 ${toString strictMath} -Wall -Wextra \
       ${../../tools/png2mozjpeg.c} \
       -I${libpng.dev}/include -L${libpng}/lib \
-      -I${mozjpeg}/include -L${mozjpeg}/lib \
-      -Wl,-rpath,${libpng}/lib:${mozjpeg}/lib \
+      -I${mozjpegReproducible}/include -L${mozjpegReproducible}/lib \
+      -Wl,-rpath,${libpng}/lib:${mozjpegReproducible}/lib \
       -lpng -ljpeg \
       -o "$PWD/png2mozjpeg"
     runHook postBuild
@@ -54,7 +78,7 @@ stdenv.mkDerivation {
       ${lib.escapeShellArg "${sqlitedbsRaw}/streamdataprimitive_OTHER.sqlite"} \
       "$out/streamdataprimitive_OTHER.sqlite" \
       "$PWD/png2mozjpeg" \
-      ${lib.escapeShellArg "${ffmpeg-headless}/bin/ffmpeg"} \
+      ${lib.escapeShellArg "${ffmpegReproducible}/bin/ffmpeg"} \
       ${toString jpegQuality} \
       ${toString minPngBytes} \
       ${toString videoCrf} \
@@ -154,12 +178,16 @@ stdenv.mkDerivation {
                 "-y",
                 "-v", "error",
                 "-nostdin",
+                # Keep the original of a video that does not decode cleanly.
+                "-xerror",
                 "-i", in_path,
                 "-map", "0:v:0",
                 "-map", "0:a?",
                 "-c:v", "libx264",
                 "-crf", str(video_crf),
                 "-preset", "fast",
+                # Same bytes on every CPU, with SIMD still enabled.
+                "-x264-params", "cpu-independent=1",
                 "-pix_fmt", "yuv420p",
                 "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
                 "-movflags", "+faststart",

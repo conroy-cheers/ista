@@ -10,7 +10,7 @@ both **`x86_64-linux`** and **`aarch64-linux`** using
 - **Multi-architecture**: runs on `x86_64-linux` (Wine WoW64) and
   `aarch64-linux` (native ARM64EC Wine + FEX-Emu x86-64/WoA translation,
   including Apple Silicon Linux systems with 16 KiB host pages).
-- **Compact runtime closure (~31.8 GiB vs. ~195 GiB uncompressed)**: extracts
+- **Compact runtime closure (~23.1 GiB vs. ~195 GiB uncompressed)**: extracts
   the distribution natively on Linux without running the Windows installer,
   transcodes oversized diagnostic media (`mozjpeg` / `libx264`), prunes unused
   PSdZ programming data, and mounts `SQLiteDBs` and diagnostic data trees
@@ -52,7 +52,7 @@ only**. The following optional payloads from the upstream release are excluded:
 - A Vulkan ICD (hardware driver such as Mesa/RADV/ANV/Aurora, or Lavapipe)
 - Sufficient disk space for the initial build (~39 GiB BitTorrent download plus
   working space during native extraction, transcoding, and DwarFS packing; once
-  garbage-collected, the runtime closure is **~31.8 GiB**)
+  garbage-collected, the runtime closure is **~23.1 GiB**)
 
 ### Launch ISTA
 
@@ -87,11 +87,28 @@ runtime Wine layers:
 | --- | ---: | --- |
 | `bmw-ista.appSlim` (`nix/ista/app-slim.nix`) | 656 MiB / 656 MiB | Core ISTA binaries and UI assets (with `PSdZ/` pruned) |
 | `bmw-ista.appdataDwarfs` | 342 MiB / 342 MiB | Read-only DwarFS image for `Ecu`, `Testmodule`, `IDESModule` |
-| `bmw-ista.sqlitedbsDwarfs` | 23.3 GiB / 23.3 GiB | Transcoded (`mozjpeg`/`libx264`) SQLiteDBs packed into DwarFS |
+| `bmw-ista.sqlitedbsDwarfs` | 16.1 GiB / 16.1 GiB | Transcoded (`mozjpeg`/`libx264`) and decrypted SQLiteDBs packed into DwarFS |
 | `ista-wine` (Wine 12.0-rc3) | 1.0 GiB / 2.3 GiB | Stripped Wine runtime (`-O2 -g0`, `CROSSDEBUG=none`) |
 | `bmw-ista.winePatches` | sparse overlay | Mono.Cecil IL patches, `mscoree.dll`, Arial fonts, registry keys |
-| `bmw-ista.performanceLayer` | NGen overlay | 64-bit native images for startup WPF framework assemblies |
-| **`bmw-ista` (default)** | **38.5 KiB / 31.8 GiB** | Final composed launcher and runtime closure |
+| `bmw-ista.performanceLayer` | NGen overlay | 64-bit native images for .NET and WPF framework assemblies |
+| **`bmw-ista` (default)** | **35.6 KiB / ~23.1 GiB** | Final composed launcher and runtime closure (`x86_64-linux`) |
+
+### Performance
+
+Measured with the UI regression suite below on `x86_64-linux`, against the
+simulated F30, at least two runs each. Times come from ISTA's own logs:
+
+| Operation | Without the performance changes | With them |
+| --- | ---: | ---: |
+| Identification | 24.9–27.6 s | 4.6–5.5 s |
+| Vehicle test | 35.3–35.4 s | 10.1–10.6 s |
+| Starting the operation process | 3.4–3.5 s | 2.0 s |
+
+The changes are HSFZ protocol selection, plain and indexed lookup databases,
+the bounded VIN range lookup, and precompiled framework assemblies. The HSFZ
+part applies only to direct-ENET vehicles that ISTA discovers as HSFZ. Real
+vehicles have more control units than the simulator, so expect different
+absolute times.
 
 ### Build pipeline
 
@@ -106,13 +123,58 @@ runtime Wine layers:
    using a custom C/libpng/mozjpeg tool (`tools/png2mozjpeg.c`) and `ffmpeg`
    (`libx264`), preserving database schemas and visual clarity while
    substantially reducing image/video payload size.
-4. **DwarFS packing (`nix/ista/sqlitedbs-dwarfs.nix`, `nix/ista/app-slim.nix`)**:
+4. **Lookup databases (`nix/ista/lookupdbs-plain.nix`)**: rewrites the
+   RC4-encrypted `DiagDocDb` and `ConWoyDb` as plain SQLite and adds the lookup
+   indexes the vendor schema lacks (`tools/diagdoc-indexes.sql`). Encrypted
+   pages barely compress and cost a CryptoAPI call per read. ISTA opens plain
+   databases through its own `IsDatabaseEncrypted` settings. The password is
+   derived during the build from ISTA's own entry assembly and is not recorded
+   here; the resulting databases are readable by any user of the local store.
+5. **DwarFS packing (`nix/ista/sqlitedbs-dwarfs.nix`,
+   `nix/ista/appdata-dwarfs.nix`)**:
    packs `SQLiteDBs` and `Ecu`/`Testmodule`/`IDESModule` into read-only DwarFS
    images mounted on demand at launch and unmounted on exit.
-5. **Compatibility overlay (`nix/ista/wine-patches.nix`)** and **NGen
+6. **Compatibility overlay (`nix/ista/wine-patches.nix`)** and **NGen
    performance layer (`nix/ista/performance-layer.nix`)**: layered
    independently so compatibility or launcher updates do not rebuild the large
    extracted/compressed datasets.
+
+### Pinned data outputs
+
+`appSlim`, `appdataDwarfs`, and `sqlitedbsDwarfs` are fixed-output derivations,
+pinned by hash in `nix/ista/default.nix`. They hold no architecture-specific
+code of ours, so `x86_64-linux` and `aarch64-linux` use the same store paths.
+Build them on one machine and copy them to the others:
+
+```console
+nix copy --to ssh://HOST \
+  $(nix build --no-link --print-out-paths \
+    .#bmw-ista.appSlim .#bmw-ista.appdataDwarfs .#bmw-ista.sqlitedbsDwarfs)
+```
+
+Copy only between your own machines; see
+[Copyright, redistribution & licensing](#copyright-redistribution--licensing).
+
+Each output's name contains a hash of the recipe files that produce it, so
+editing one of those files, even a comment, forces a rebuild instead of
+silently reusing the old data. To change a recipe:
+
+1. Edit it and set that output's `hash` to `lib.fakeHash`.
+2. Build it, for example `nix build .#bmw-ista.sqlitedbsDwarfs`. The build
+   ends with a hash mismatch that prints the real hash after `got:`.
+3. Put that hash in `nix/ista/default.nix`. Nix keeps the finished output, so
+   this does not build it again.
+
+A tool update in `flake.lock` does not change the names. After updating the
+encoders or DwarFS, set the hashes to `lib.fakeHash` to rebuild with them.
+
+The media encoders are configured to give the same bytes on both architectures:
+mozjpeg and x264 are built with `-fno-fast-math -ffp-contract=off`, x264 runs
+with `cpu-independent=1`, and mozjpeg is built without SIMD.
+Videos that do not decode cleanly keep their original data. Builds on both
+architectures have been compared for everything except the full set of converted
+images, so an `aarch64-linux` rebuild of `sqlitedbsDwarfs` could still report a
+hash mismatch. Copying the finished output is unaffected.
 
 ---
 
@@ -136,6 +198,13 @@ without mutating the upstream extraction layer:
   ICOM discovery and secure-DoIP/S29 setup only when
   `ISTA_DIRECT_ENET_PERFORMANCE_PROFILE=1` (used exclusively by
   `.#direct-enet`).
+- **HSFZ protocol selection (`patch-hsfz-protocol.cs`)**: tells EDIABAS which
+  protocol a direct-ENET vehicle speaks once ISTA has discovered it.
+  Otherwise EDIABAS probes for both HSFZ and DoIP before every connect, waits
+  out the whole probe window even if the vehicle has answered, and reconnects
+  after each functional job. DoIP, ICOM, and S29 connections are unchanged.
+- **VIN range lookup (`patch-vin-range-query.cs`)**: bounds a lookup that
+  otherwise reads millions of rows, without changing which rows match.
 - **Interaction dialog titles (`patch-interaction-titles.cs`)**: strips the
   standalone build's 39-NUL title suffix, which native Windows WPF hides but
   Wine renders as square glyphs.
@@ -162,9 +231,11 @@ without mutating the upstream extraction layer:
 - **Fonts & .NET**: bundles Microsoft Arial core fonts with Windows registry
   entries (required by WPF/DirectWrite), extracts Microsoft's native
   `mscoree.dll`, disables `generatePublisherEvidence` for offline startup
-  speed, and precompiles (`NGen`) `WindowsBase`, `System.Xaml`,
-  `PresentationCore`, and `PresentationFramework` in
-  `nix/ista/performance-layer.nix`.
+  speed, and precompiles (`NGen`) the 64-bit .NET and WPF framework assemblies
+  that ISTA's processes load in `nix/ista/performance-layer.nix`. The .NET
+  installer leaves most of them to be JIT-compiled on every process start.
+  ISTA's patched assemblies are not precompiled, because NGen rejects their
+  invalidated strong names.
 
 ### Wine & ARM64 (`aarch64-linux`) notes
 
@@ -217,7 +288,7 @@ On `aarch64-linux`:
 Intermediate ISTA pipeline derivations remain addressable via `passthru` when
 debugging or iterating on a single stage (for example
 `nix build .#bmw-ista.sqlitedbsDwarfs`, `.#bmw-ista.winePatches`,
-`.#bmw-ista.extracted`, `.#bmw-ista.appSlim`).
+`.#bmw-ista.extracted`, `.#bmw-ista.appSlim`, `.#bmw-ista.appdataDwarfs`).
 
 ---
 

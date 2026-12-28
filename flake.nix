@@ -17,7 +17,9 @@
 
       unfreeNames = [
         "bmw-ista-app-slim"
+        "bmw-ista-appdata-dwarfs"
         "bmw-ista-extracted"
+        "bmw-ista-lookupdbs-plain"
         "bmw-ista-streamdb-transcoded"
         "bmw-ista-sqlitedbs-dwarfs"
         "bmw-ista-standalone-overlay"

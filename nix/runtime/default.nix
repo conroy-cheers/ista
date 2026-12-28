@@ -8,6 +8,33 @@
 let
   mkRuntime = pkgs.callPackage "${nix-overlayfs}/packages/mk-runtime.nix" { };
 
+  # nix-overlayfs composes registries as JSON, which drops Wine's `#link`
+  # markers. Without them CurrentControlSet is an ordinary, nearly empty key:
+  # Wine finds no services, mountmgr never starts, and installers fail because
+  # the prefix has no drives. Restore the markers before each Wine session.
+  restoreRegistryLinks = ''
+    if [ -f "$WINEPREFIX/system.reg" ] && [ -w "$WINEPREFIX/system.reg" ]; then
+      ${pkgs.gawk}/bin/awk '
+        /^\[/ {
+          in_display_class = ($0 ~ /^\[System\\\\ControlSet001\\\\Control\\\\Class\\\\\{4D36E968-E325-11CE-BFC1-08002BE10318\}\\\\0000\]/)
+          skip_cont = 0
+        }
+        skip_cont {
+          if ($0 !~ /\\$/) skip_cont = 0
+          next
+        }
+        in_display_class && /^#link$/ { next }
+        in_display_class && /^"SymbolicLinkValue"=hex\(6\):/ {
+          if ($0 ~ /\\$/) skip_cont = 1
+          next
+        }
+        /^"SymbolicLinkValue"=hex\(6\):/ && prev != "#link" && (prev ~ /^\[/ || prev ~ /^#time=/) { print "#link" }
+        { print; prev = $0 }
+      ' "$WINEPREFIX/system.reg" > "$WINEPREFIX/system.reg.linkfix" \
+        && mv "$WINEPREFIX/system.reg.linkfix" "$WINEPREFIX/system.reg"
+    fi
+  '';
+
   aarch64Runtime =
     (mkRuntime {
       windowsArch = "wow64";
@@ -20,27 +47,7 @@ let
         usesFexWoa = true;
       };
       extraPreCommands = ''
-        if [ -f "$WINEPREFIX/system.reg" ] && [ -w "$WINEPREFIX/system.reg" ]; then
-          ${pkgs.gawk}/bin/awk '
-            /^\[/ {
-              in_display_class = ($0 ~ /^\[System\\\\ControlSet001\\\\Control\\\\Class\\\\\{4D36E968-E325-11CE-BFC1-08002BE10318\}\\\\0000\]/)
-              skip_cont = 0
-            }
-            skip_cont {
-              if ($0 !~ /\\$/) skip_cont = 0
-              next
-            }
-            in_display_class && /^#link$/ { next }
-            in_display_class && /^"SymbolicLinkValue"=hex\(6\):/ {
-              if ($0 ~ /\\$/) skip_cont = 1
-              next
-            }
-            /^"SymbolicLinkValue"=hex\(6\):/ && prev != "#link" && (prev ~ /^\[/ || prev ~ /^#time=/) { print "#link" }
-            { print; prev = $0 }
-          ' "$WINEPREFIX/system.reg" > "$WINEPREFIX/system.reg.linkfix" \
-            && mv "$WINEPREFIX/system.reg.linkfix" "$WINEPREFIX/system.reg"
-        fi
-
+        ${restoreRegistryLinks}
         # Keep Wine's builtin DirectShow quartz.dll from shadowing
         # ISTA's managed Quartz.NET assembly (Quartz.dll).
         case ";''${WINEDLLOVERRIDES:-};" in
@@ -106,12 +113,14 @@ let
       '';
     };
 
-  # On aarch64-linux (Linux 7.4 kernel overlayfs), unlinked/renamed
-  # overlayfs workdir entries (./work/work/#NNN) have mode 0000 and
-  # cannot be accessed by `chmod --recursive a+rw ./` after unshare
-  # exits. Restrict the chmod to ./data for ISTA's overlay builds while
-  # leaving cached dependency derivations untouched.
-  aarch64OverlayfsLib = packageSet.lib.overrideScope (
+  # Overlay builds leave character-device whiteouts for Wine's deleted
+  # dllXXXX.tmp files, which the Nix store cannot hold. On aarch64-linux (Linux
+  # 7.4 kernel overlayfs), unlinked/renamed overlayfs workdir entries
+  # (./work/work/#NNN) also have mode 0000 and cannot be accessed by
+  # `chmod --recursive a+rw ./` after unshare exits. Drop the special files and
+  # restrict the chmod to ./data for ISTA's own overlay build while leaving
+  # cached dependency derivations untouched.
+  istaOverlayfsLib = packageSet.lib.overrideScope (
     final: prev: {
       mkWindowsPackage =
         args:
@@ -154,9 +163,10 @@ let
         inherit wine;
         windowsArch = "wow64";
         id = "native-wow64-ista";
+        extraPreCommands = restoreRegistryLinks;
       };
 in
 {
   inherit wine modules;
-  overlayfsLib = if isAarch64 then aarch64OverlayfsLib else packageSet.lib;
+  overlayfsLib = istaOverlayfsLib;
 }

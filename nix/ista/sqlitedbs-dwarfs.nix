@@ -3,7 +3,8 @@
   stdenvNoCC,
   dwarfs,
   sqlitedbsRaw,
-  streamdbOverride ? null,
+  # Directories whose *.sqlite files replace the same-named raw databases.
+  overrides ? [ ],
   version,
   blockSizeBits ? 20,
   zstdLevel ? 15,
@@ -19,7 +20,6 @@ stdenvNoCC.mkDerivation {
   dontBuild = true;
   dontFixup = true;
 
-  allowSubstitutes = false;
   preferLocalBuild = true;
 
   nativeBuildInputs = [ dwarfs ];
@@ -29,28 +29,19 @@ stdenvNoCC.mkDerivation {
 
     mkdir -p "$out"
 
-    ${
-      if streamdbOverride != null then
-        ''
-          mkdir -p stage-dbs
-          for f in ${lib.escapeShellArg "${sqlitedbsRaw}"}/*; do
-            base="$(basename "$f")"
-            if [ "$base" = "streamdataprimitive_OTHER.sqlite" ]; then
-              cp --reflink=auto ${lib.escapeShellArg "${streamdbOverride}/streamdataprimitive_OTHER.sqlite"} "stage-dbs/$base"
-            else
-              cp --reflink=auto "$f" "stage-dbs/$base"
-            fi
-          done
-          input_dir="$PWD/stage-dbs"
-        ''
-      else
-        ''
-          input_dir=${lib.escapeShellArg "${sqlitedbsRaw}"}
-        ''
-    }
+    mkdir stage-dbs
+    for f in ${lib.escapeShellArg "${sqlitedbsRaw}"}/*; do
+      source="$f"
+      for override in ${lib.escapeShellArgs (map toString overrides)}; do
+        if [ -e "$override/$(basename "$f")" ]; then
+          source="$override/$(basename "$f")"
+        fi
+      done
+      cp --reflink=auto "$source" "stage-dbs/$(basename "$f")"
+    done
 
     mkdwarfs \
-      -i "$input_dir" \
+      -i "$PWD/stage-dbs" \
       -o "$out/sqlitedbs.dwarfs" \
       -f \
       -S ${toString blockSizeBits} \
